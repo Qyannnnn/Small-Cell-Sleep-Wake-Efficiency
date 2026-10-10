@@ -1,0 +1,27 @@
+# Python generated files and environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Windows download metadata
+*:Zone.Identifier
+
+# Build and temporary files
+build/
+cmake-build-*/
+*.o
+*.so
+*.log
+
+# Local editor files
+.vscode/
+.idea/
+
+# Generated experiment outputs
+results/
+outputs/
+checkpoints/
+*.pth
+*.pt
+*.pkl
