@@ -66,4 +66,19 @@ build_exec(
         "${CMAKE_OUTPUT_DIRECTORY}/scratch/fyp-gym-bridge/"
 )
 
+# ASM + 5G-LENA integration experiment
+# 1 MBS + 7 SBSs + 140 UEs
+# Separate from the verified 140-UE NR baseline
+build_exec(
+    EXECNAME test-nr-asm-integration
+    EXECNAME_PREFIX scratch_fyp-gym-bridge_
+    SOURCE_FILES
+        "${CMAKE_CURRENT_SOURCE_DIR}/test-nr-asm-integration.cc"
+    LIBRARIES_TO_LINK
+        "${ns3-libs}"
+        "${ns3-contrib-libs}"
+    EXECUTABLE_DIRECTORY_PATH
+        "${CMAKE_OUTPUT_DIRECTORY}/scratch/fyp-gym-bridge/"
+)
+
 
