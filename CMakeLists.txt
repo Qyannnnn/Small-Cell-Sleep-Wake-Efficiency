@@ -25,3 +25,33 @@ build_exec(
         "${CMAKE_OUTPUT_DIRECTORY}/scratch/fyp-gym-bridge/"
 )
 
+
+# Multi-cell 5G-LENA connectivity test
+# 1 MBS + 7 SBSs + 140 UEs
+build_exec(
+    EXECNAME test-nr-multi-cell
+    EXECNAME_PREFIX scratch_fyp-gym-bridge_
+    SOURCE_FILES
+        "${CMAKE_CURRENT_SOURCE_DIR}/test-nr-multi-cell.cc"
+    LIBRARIES_TO_LINK
+        "${ns3-libs}"
+        "${ns3-contrib-libs}"
+    EXECUTABLE_DIRECTORY_PATH
+        "${CMAKE_OUTPUT_DIRECTORY}/scratch/fyp-gym-bridge/"
+)
+
+# 5G-LENA downlink SINR measurement test
+# Separate from the original multi-cell connectivity test
+build_exec(
+    EXECNAME test-nr-sinr
+    EXECNAME_PREFIX scratch_fyp-gym-bridge_
+    SOURCE_FILES
+        "${CMAKE_CURRENT_SOURCE_DIR}/test-nr-sinr.cc"
+    LIBRARIES_TO_LINK
+        "${ns3-libs}"
+        "${ns3-contrib-libs}"
+    EXECUTABLE_DIRECTORY_PATH
+        "${CMAKE_OUTPUT_DIRECTORY}/scratch/fyp-gym-bridge/"
+)
+
+
