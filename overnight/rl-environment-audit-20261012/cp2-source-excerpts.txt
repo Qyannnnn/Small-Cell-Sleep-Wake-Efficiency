@@ -1,0 +1,334 @@
+CP2 source excerpts. P numbers are zero-based paragraph indices, including table paragraphs.
+Text is extracted from Word text and OMML math runs; mathematical layout is flattened.
+Source: scratch/CP2_methodology_reference.docx. Consult the DOCX for displayed fraction/tilde layout.
+
+P609: Traffic, Queue and Packet Model
+P610: Traffic intensity λie is fixed for SBS during each episode ( for training purpose) while each sbs received different packet randomly.
+P611: train under controlled synthetic traffic conditions, then test whether the learned sleep/wake policy generalizes to an unseen real-world traffic pattern.
+P612: Ait∼Poissonλie
+P613: The simulator generates random application traffic representing data arriving from the network that needs to be delivered to the users.
+P614: “I model downlink traffic demand using a Poisson arrival process. Each generated packet represents application data arriving from the network for a particular UE; I do not explicitly simulate the user's uplink request that triggered that data because the study focuses on downlink service and SBS sleep-wake scheduling.”
+P615: ASM Power and Timing Model
+P617: MBS Offloading and Packet Handling
+P619: Control and Event Timing
+P621: Component
+P622: Recommendation
+P623: Radio model
+P624: SISO, for simplicity
+P625: Topology
+P626: 1 always-active MBS + NSBS
+P627: RL decision interval
+P628: 1 ms
+P629: Physical transition times
+P630: Maintain exact timers independently
+P631: SM1 < 1 ms minimum dwell
+P632: Acknowledge as below controller resolution; either hold to next decision or use internal timer
+P633: SBS power
+P634: Adopt Paper 5 ASM table as a reference power model
+P635: Reward energy
+P636: Primarily SBS energy
+P637: MBS in reward
+P638: Capacity/load penalty; optionally incremental offloading energy round robin
+P639: Primary result
+P640: SBS energy saving + QoS
+P641: Secondary result
+P642: Total network energy including MBS
+P643: MBS power model
+P644: Select a recognized load-dependent model such as EARTH/GreenTouch instead of an arbitrary watt value
+P645: Packet
+P646: Packet arrive continuosly
+P648: ns3.40+5G-LENA v2.6+ SISO+ fixed radio settings
+P649: The network is a two-tier heterogeneous cellular network [2]. It consists of one macro base station (MBS) which always active and provides basic coverage for the whole area. Also, it has i∈I=1,2,…,NSBS small-cell base stations (SBSs) that provide extra capacity to serves u∈Ui=1,2,…,NiUE user equipments (UEs). Traffic arrives according to Poisson point process [7], [11]. At each moment, UEs are connected to SBS that provides highest reference signal received power (RSRP) to ensure optimal signal quality [40]. Packet arrivals and physical ASM transition timers are handled by the discrete-event ns-3 environment independently. Each agent makes sleep-wake decision at a fixed control interval of 1ms. Each SBS has different traffic rate, and the traffic level is adjusted for each episode using a load factor, ranging from 0.3 to 2.0. However, each SBS has a limited buffer for storing packets awaiting transmission to its associated UEs. When the SBS is active, it serves the queued packets up to its available transmission capacity. When an SBS enters a sleep mode, its users’ traffic needs to be transferred to the MBS using a fixed offloading rule. If MBS capacity is insufficient, packets that cannot be offloaded will remain in local SBS buffer. These packets will remain in queue and ready to serve until SBS reactivates or their waiting delay reaches the maximum acceptable delay Dmax. The packets that reach Dmax will be dropped, which will further lead to degradation of QoS.
+P650: MDP Formulation
+P651: This propose formulate sleep mode control for each SBS agent using Markov Decision Process (MDP). At each decision step, each SBS observes its local network condition, selects an operating mode, and receives a reward based on the selection.
+P652: State Space
+P653: The state of SBS is represented as:
+P654: sit=λit,Bit,γit,mit,Tidwellt,Titranst,CMBSfreet
+P655: All continues state variables are normalised to the range [0,1] before being provided to the DDQNN agent to support stable DDQN training. The operating mode mit is represented using a categorical encoding. The state variables represent the estimated traffic demand, buffer occupancy, SINR, current operating mode, remaining dwell time in current mode, remaining physical transition time, and available MBS capacity [2], [7], [25], [29], [36]. With these variables, each SBS agent can have a complete view on current network and helps in choosing overall best operating mode for the next steps. In details, λit and Bit are used to describe the traffic demand and queue workload. Moreover, γit is designed to observe radio quality. Additionally, mit represents the current SBS operating mode. Furthermore,  Tidwellt and Titranst represent the SBS remaining minimum dwell time and remaining physical transition time. In addition, the CMBSfreet is used to observe whether traffic can be offloaded safely to the MBS. In short, these variables allow the agent to observe traffic load, buffer conditions, radio-link quality and interference, the SBS operating and transition status, and the MBS’s remaining capacity to handle offloaded traffic.
+P657: Term
+P658: Representation
+P659: Description
+P660: Estimated Traffic Demand λit
+P661: λit=1-αEMAλit-1+αEMAAit
+P662: λit=minλitλimax,1
+P663: Represents the normalized estimated traffic demand observed by SBS i at decision step t. A higher value indicates greater traffic demand.
+P664: Buffer Occupancy Bit
+P665: Bit=Bi,SBSt+Bi,MBSt
+P666: Bit=minBitBimax,1
+P667: Represents the normalized proportion of the SBS buffer currently occupied by packets waiting for service.
+P668: SINR γit
+P669: SINRi,ut=Pit hi,utN0B+j∈Atj≠iPjt hj,ut
+P670: SINR=Desired received signal powerInterference power+Noise power
+P672:   \(i\) = serving base station, e.g. SBS1
+P673:   \(u\) = UE being served
+P674:   \(P_i(t)\) = transmit power of the serving BS
+P675:   \(h_{i,u}(t)\) = channel gain from serving BS \(i\) to UE \(u\)
+P676:   \(P_j(t)h_{j,u}(t)\) = interference received from another transmitting co-channel BS \(j\)
+P677:   \(\mathcal A(t)\) = set of relevant transmitting co-channel BSs at time \(t\)
+P678:   \(N_0\) = noise power spectral density
+P679:   \(B\) = bandwidth
+P680:   \(N_0B\) = receiver noise power
+P681: Represents the normalized radio-link quality of SBS i, considering received signal strength, interference, and noise.
+P682: Operating Mode mit
+P683: mit=1,0,0,0,Active[0,1,0,0],SM1[0,0,1,0],SM2[0,0,0,1],SM3
+P684: Represents the current operating mode of SBS i. One-hot encoding is used because the operating mode is categorical rather than a continuous numerical value.
+P685: Remaining Dwell Time Tidwellt
+P686: Tidwellt=Ti,dwellremtTdwellmax
+P688: Tidwellt=Ti,dwellremt10ms
+P689: Represent the normalized remaining minimum time that the SBS must stay in its current sleep mode before another mode transition becomes feasible.
+P690: Remaining Transition Time Titranst
+P691: Titranst=Ti,transremtTtransmax
+P692: Titranst=Ti,transremt5ms
+P693: Represents the normalized remaining physical time required to complete an ongoing deactivation or reactivation transition.
+P694: Available MBS Capacity CMBSfreet
+P695: CMBSfreet=CMBSmax-CMBSusedtCMBSmax
+P696: CMBSfreet=1-ρMBSt
+P697: ρMBStMBS radio resource utilization obtained from 5G-LENA
+P698: 0≤ρMBSt≤1
+P699: 0≤CMBSfreet≤1
+P700: Represents the normalized remaining capacity of the MBS that may be used to handle traffic offloaded from sleeping SBSs.
+P702: Action Space
+P703: Moreover, the action space contains four possible operating modes:
+P704: ait∈Active,SM1,SM2,SM3
+P705: Each SBS can operate in 4 states such as Active, SM1, SM2, and SM3. The sleep-mode power consumption are referred to GreenTouch-based power modal used in [40]. On the other hand, the transition parameters such as deactivation duration, minimum sleep duration, and reactivation duration are adopted from a reference of multi-level ASM model used in previous reinforcement learning sleep-mode studies which reports the parameters at a more precise resolution [2]. Since the objective of this study is to evaluate sleep-wake scheduling rather than SBS hardware implementation, the adopted values are used as reference parameters for evaluating the relative energy-saving behaviour of different sleep states.
+P706: An agent chooses a feasible action ait at each fixed control interval of 1ms from the action space based on its current observed state and learned policy. If it chooses sleep mode, it will stop serving traffic, and the traffic is offloaded to MBS according to the available MBS capacity. If MBS has insufficient capacity to serve offloaded traffic, the remaining packets will be stored in a logical queue associated with the sleeping SBS. These packets remain in the queue until the SBS reactivates and serves them or when their waiting time exceeds the maximum acceptable delay Dmax. So, deeper sleep may benefit in lower power consumption but higher user delay or packet loss. On the other hand, if it chooses or remains in active mode, the SBS can serve queue or new arrive packets up to its available transmission capacity. This can reduce packet loss and delay, but results in higher power consumption compared with sleep modes. Therefore, deeper sleep levels lead to lower power consumption because more SBS components and functions are deactivated. However, deeper sleep modes require longer minimum requirement sleep durations, activation and deactivation times which led to higher transmission delays.
+P707: Additionally, the power consumption of active state is declared in two active stages. A separate idle state is considered for power calculation purpose. It is worth noting that active full and idle is not treated as a separate DDQN action. Furthermore, SM4 is excluded from the proposed action space because its wake-up time is around 0.5s, which is longer than the 5G SS/PBCH periodicity range of 5 to 160ms. Also, previous studies excluded SM4 because of its long activation delay [2], [5], [6], [11]. Therefore, the proposed system uses the configuration consisting of Active, SM1, SM2, and SM3 (as presented in Table 4) to achieve better energy efficiency design.
+P708: Table 4: Reference ASM Power and Timing Parameters
+P709: Stage
+P710: Power (W)
+P711: (De)activation
+P712: Minimum sleep
+P713: Active (full)
+P714: 22.7
+P715: -
+P716: -
+P717: Active (idle)
+P718: 11.7
+P719: -
+P720: -
+P721: SM1
+P722: 7.00
+P723: 35.5µs
+P724: 71µs
+P725: SM2
+P726: 1.95
+P727: 0.5ms
+P728: 1ms
+P729: SM3
+P730: 1.10
+P731: 5ms
+P732: 10ms
+P733: SM4
+P734: 0.75
+P735: 0.5s
+P736: 1s
+P738: Baseline power + extra load dependent power (ACTIVE)
+P739: PiACTIVEt=Pidle+ρitPfull-Pidle
+P740: Where:
+P741: 0≤ρit≤1
+P742: State Transition and Action Constraints
+P743: After an action is selected, the corresponding sleep or wake transition is initiated. The physical transition is executed by the environment according to the transition duration of the selected operating mode. However, not every action is valid under every network condition. During an ongoing transition, incompatible actions are masked until the transition is completed. Therefore, action masking is applied before the DDQN selects an action [8]. The action mask is defined as:
+P744: Mia,t=1,if action a is feasible,0,if action a is infeasible.
+P745: An action is feasible when it satisfies the current ASM transition constraints. When the SBS is in the active state and no physical transition is in progress, the SBS may remain active or possible for a transition to SM1, SM2, or SM3. When the SBS is in a sleep mode and its minimum required sleep duration has been completed, it may remain in the current sleep mode or initiate a wake-up transition to active. An SBS cannot transition directly from one sleep mode to another sleep mode. Instead, it must first return to the active state before entering a different sleep mode [29].
+P746: An action is infeasible when it violates these transition constraints. During an ongoing deactivation or wake-up transition, actions that would interrupt or replace the current transition are masked. Similarly, while the minimum required sleep duration has not been completed, actions that would cause the SBS to leave its current sleep mode are masked. Direct transitions between different sleep modes are also masked.
+P747: Traffic demand, buffer occupancy, SINR, and available MBS capacity do not directly make an action infeasible. Instead, these variables are included in the state observed by the DDQN agent. Therefore, the agent can learn whether an otherwise feasible sleep-wake action is appropriate under the current network conditions. For example, an SBS may still be allowed to enter a sleep mode when the available MBS capacity is low; however, insufficient MBS service may cause packets to remain queued, resulting in increased delay or packet loss and consequently a lower reward.
+P748: Furthermore, the feasible action set is defined as all actions that SBS can choose in the stage. During greedy-epsilon action selection, the agent chooses the feasible action with the highest predicted action value:
+P749: ait=argmaxa∈AitQsit,a)
+P750: Action masking is treated separately from the reward function. The mask prevents invalid decisions whereas the reward evaluates the performance of valid decisions.
+P751: Reward
+P752: Besides that, the reward function is formulated based on energy saving, throughput, packet loss, delay, and switching cost:
+P753: rit=wEEit+wRRit-wLLit-wDDit-wCCit
+P754: In reward function, energy saving and throughput act as rewards to encourage energy saving and successful service. The other three act as penalties to prevent aggressive sleeping that loses traffic, causes long waiting and unnecessary mode oscillation. All the reward terms are normalised to the range [0,1]. The parameter weight w controls and balance among the reward terms [2]. The details of each reward term are represented in Table 5.
+P755: Table 5: Details for Reward Function
+P756: Term
+P757: Definition
+P758: Description
+P759: Energy Saving Eit
+P760: Eit=Pmax-PiavgtPmax-Pmin
+P761: Eit=clipPfull-PiavgtPfull-PSM3,0,1
+P763: Represents the normalized energy saving of each SBS i.
+P764: To ensure network perform in the line of reduce energy consumption while maintaining network performance.
+P765: Where Piavgt is the average SBS power consumption over decision interval t, accounting for any transition and steady-state portions occurring within that interval.
+P766: Throughput Rit
+P767: Need to declare maximum service capacity packet size bytes Ni_max is the maximum packets serviceable per interval and L is packet size
+P768: Real throughput (Mbps):
+P769: Successfully served packet by sbs and mbs
+P770: biservedt=bi,SBSservedt+bi,MBSoffloadservedt
+P771: Rit=biservedtΔt
+P772: Convert physical numbers into a convenient 0-1 reward value:
+P773: Rit=minRitRiref,1
+P775: If I use:
+P776: Sit=minbiservedtbidemandt,1
+P777: May overlap with packet loss
+P778: Represents the normalized successfully delivered data rate associated with SBS i.
+P779: Riref fixed reference throughput for the configured SBS radio scenario.
+P781: Packet Loss Lit
+P782: Lit=minditmax1,Ait,1
+P783:   \(d_i(t)\) = number of packets dropped for SBS \(i\)
+P784:   \(A_i(t)\) = number of packet arrivals
+P785:   \(\max(1,A_i(t))\) prevents division by zero when no packets arrive.
+P786: dioverflowt: sbs i_owned packet drop due to buffer full
+P787: diexpiryt: sbs i_own packet drop due to max delay time
+P788: Both include the offload to MBS part
+P789: dit=dioverflowt+diexpiryt
+P790: Niavailablet=Qistartt+Ait
+P791: Lit=minditmax1,Niavailablet,1
+P793: Represent the normalized proportion of packets dropped due to insufficient SBS buffer.
+P794: Delay Dit
+P795: Dp=tpdelivery-tparrival
+P796: apt=tcurrent-tparrival
+P797: Offload never reset packet
+P798: Packet delay include
+P799: 1. Successful served packet
+P800: 2. Waiting packet in buffer
+P801: Drop packet does not count as delay 原因在这一秒他是drop 不是delay
+P802: Dit=minp∈SitDp+p∈QitaptDmaxNiservedt+Niwaitt,1
+P803: Dit=minDitDmax,1
+P804:   \(i\) = SBS/agent index
+P805:   \(t\) = current time step
+P806:   \(p\) = one packet
+P807:   \(\mathcal S_i(t)\) = SBS \(i\)-owned packets successfully served during step \(t\), either by SBS or MBS
+P808:   \(\mathcal Q_i(t)\) = SBS \(i\)-owned packets still waiting at the end of step \(t\)
+P809:   \(D_p\) = end-to-end delay of successfully served packet \(p\)
+P810:   \(D_p=t_p^{delivery}-t_p^{arrival}\)
+P811:   \(a_p(t)\) = current age/waiting time of packet \(p\)
+P812:   \(a_p(t)=t_{\mathrm{current}}-t_p^{arrival}\)
+P813:   \(N_i^{served}(t)\) = number of SBS \(i\)-owned packets successfully served during step \(t\)
+P814:   \(N_i^{wait}(t)\) = number of SBS \(i\)-owned packets still waiting
+P815:   \(D_i(t)\) = average delay/age of served and waiting packets
+P816:   \(D_{\max}\) = maximum allowed packet delay before expiry/drop
+P817:   \(\tilde D_i(t)\) = normalized delay used in the reward, between 0 and 1
+P818:   \(\sum\) = sum/add all applicable packet values
+P819:   \(\min(\cdot,1)\) = cap the normalized delay at 1
+P821: Represents the normalized average packet delay relative to the maximum acceptable delay Dmax.
+P822: Switching Cost Cit
+P823: Cit=1mit≠mit-1τitransτmax
+P825: Cit=1mit≠mit-1τitrans5ms
+P827: Cswitch=1,if a mode switch occurs0,otherwise
+P828: Represent the normalized switching cost when SBS i changes its operating mode. No penalty is applied when the mode remains unchanged. Also, transitions with longer transition times receive a larger penalty.
+P837: In proposed method, each SBS runs as a DDQN agent with online and target networks, experience replay, epsilon-greedy action selection and Adam. In each decision step, each SBS observes its state, removes infeasible sleep wake actions, and selects possible action using epsilon-greedy policy. Also, the agent will explore widely at the start of training (exploration) and the exploration rate slowly decreases after fixed number of steps to use its learned policy (exploitation).
+P838: Then, it updates state and calculate for rewards. Each experience is stored locally to train online network. In this proposed method, DDQN uses online network to select the next action and let target network to evaluates the selected action. This helps to reduce overestimation of action values.
+P839: Moreover, the target network is updated with the copy of online network in every Ktarget steps.
+P840: Also, after every Kagg steps, the online network’s parameters are sent to the MBS for Federated Averaging (FedAvg) aggregation and redistributed to all SBSs to improve each SBS’s learning. The big picture of proposed method is shown in Algorithm 1.
+P856:  Algorithm 1: DF-DRL-ASM Training
+P858: Require: SBS set S; episodes E; timesteps per episode K; epsilon-decay horizon Kε; target-sync interval Ktarget; aggregation interval Kagg; batch size B; replay capacity ND; discount γ; learning rate α
+P859: 1:
+P860: Initialize online θi (random), target θi←θi, replay Di←∅ with capacity ND, ∀i∈S; global step t←0
+P861: 2:
+P862:  for each episode e=1,…,E do
+P863: 3:
+P864: draw load ρe∼U0.3, 2.0; reset ASM FSM
+P865: 4:
+P866:  for each timestep k=1,…,K do
+P867: 5:
+P868:  t←t+1;  εt=max​εmin, εinit-εinit-εminmint, KεKε
+P869: 6:
+P870:  for each i∈S do
+P871: 7:
+P872:  Ai={a:Mia=0};  ai←ε-greedyQsi,a;θi, Ai
+P873: 8:
+P874:  end for
+P875: 9:
+P876: apply {ai}i∈S; advance ASM FSM; generate traffic; SINR→Rate→Service→Drops
+P877: 10:
+P878: compute power Pik and reward rik, ∀i∈S
+P879: 11:
+P880: store si, ai, ri, si', donei→Di, ∀i∈S
+P881: 12:
+P882:  for each i∈S do
+P883: 13:
+P884: sample mini-batch Bi⊂Di of size B
+P885: 14:
+P886:  y=r+γ1-done Q​s', argmaxa'∈A'Qs',a';θi; θi
+P887: 15:
+P888: minimize Li=Es,a,r,s',done∼Bi​y-Qs,a;θi2
+P889: 16:
+P890:  end for
+P891: 17:
+P892:  if t mod Ktarget=0 then θi←θi, ∀i∈S end if
+P893: 18:
+P894:  if t mod Kagg=0 then
+P895: 19:
+P896:  θglob←i∈S​nij∈S​nj θi;  θi←θglob, ∀i∈S
+P897: 20:
+P898:  end if
+P899: 21:
+P900:  end for
+P901: 22:
+P902:  end for
+P903: 23:
+P904:  return {θi}i∈S
+P913: Moreover, Algorithm 2 evaluates the models under different traffic loads. During evaluation, the network parameters are frozen, replay buffer is not used for learning, target network and federated averaging is not performing. Each SBS selects the highest value’s feasible action using greedy policy to evaluate the training outcome. The resulting network performance is measured using average power consumption, packet drop rate, mean packet delay, and energy efficiency.
+P914:  Algorithm 2: Evaluation (frozen, greedy)
+P916:  Require: trained parameters {θi}i∈S; evaluation horizon Ktest
+P917: 1:
+P918: load {θi}i∈S; ε←0
+P919: 2:
+P920:  for each test load ρtest∈{0.1, 0.3, 0.5, 1.0, 1.5, 2.0} do
+P921: 3:
+P922:  for each timestep k=1,…,Ktest do
+P923: 4:
+P924:  ai←argmaxa∈AiQsi,a;θi, ∀i∈S
+P925: 5:
+P926: apply actions and advance the environment (steps 9-10 of Algorithm 1)
+P927: 6:
+P928:  end for
+P929: 7:
+P930: record power, drop rate, delay, and EE (bit/J)
+P931: 8:
+P932:  end for
+P933: 9:
+P934:  return evaluation metrics for each ρtest
+P936: Furthermore, Algorithm 3 shows the DDQN hyperparameters are selected by using grid search. Grid search is a brute force search method used to find the best combination within the candidate set. Every combination of candidate such as learning rate, discount factor, batch size, epsilon-decay steps and more are trained and evaluated using performance indicators declared in algorithm 1 and 2. Since there is no paper showing universally optimal set of DDQN hyperparameters, the candidate values will be selected based on common values in previous DQN and DDQN studies. This is because DDQN uses the same types of training hyperparameters as DQN, both differs in how the learning target is computed [41]. The configurations are compared and the hyperparameter combination that provides the best balance is selected. This process helps to reduce manually choose hyperparameters and provides a more systematic method to select a suitable DDQN parameters.
+P943:  Algorithm 3: DDQN Hyperparameter Grid Search
+P945:  Require: α∈A={0.001, 0.003} - learning rate
+P947:  γ∈G={0.95, 0.99} - discount factor
+P949:  B∈B={32, 64} - batch size
+P951:  Kε∈Kε={20000, 40000} - epsilon-decay horizon (steps)
+P953:  Ktarget∈KT={200, 500, 1000} - target-network sync interval
+P955:  ND∈N={25000, 50000} - replay buffer capacity
+P957:  H∈H={64,64, 128,64} - hidden-layer architecture
+P959: reward profile F6 fixed; QoS threshold τ=5%; representative load ρrep
+P1075: Implementation checklist — in order
+P1076: Phase 1 — Finish environment logic
+P1077: 0/4
+P1078: Verify the latest header is compiled
+P1079: Rebuild and rerun test-asm-env-v2.
+P1080: Test sticky MBS offloading
+P1081: Check packets move from SBS to MBS on deactivation, remain at MBS after waking, and can be served during transitions.
+P1082: Test queue correctness
+P1083: Verify per-origin FIFO, round-robin fairness, combined qMax, packet expiry, and packet ownership.
+P1084: Fix transition and traffic timing
+P1085: Ensure packet routing and service fractions agree with actual SBS availability.
+P1086: Phase 2 — Final topology and traffic
+P1087: 0/3
+P1088: Configure 7 SBS and 140 UEs
+P1089: One always-active MBS; 20 fixed-home UEs per SBS.
+P1090: Implement heterogeneous Poisson traffic
+P1091: Different arrival rates per SBS and episode, with independent reproducible RNG streams.
+P1092: Complete 10-dimensional state
+P1093: EMA, total backlog, SINR, four mode one-hot values, dwell time, transition time, and MBS capacity.
+P1094: Phase 3 — Real ns-3 / 5G-LENA
+P1095: 0/3
+P1096: Connect actual downlink packet delivery
+P1097: Replace temporary fixed packets-per-step service with measured radio delivery.
+P1098: Measure real SINR and utilization
+P1099: Collect DL SINR, throughput, delay, loss, and resource usage.
+P1100: Calibrate power and reward
+P1101: Account for ACTIVE, SM1–SM3, transitions, energy, QoS, and switching.
+P1102: Phase 4 — Reinforcement learning
+P1103: 0/3
+P1104: Align the ns3-gym bridge
+P1105: Update observation/action dimensions and reset/step behavior.
+P1106: Train DDQN per SBS
+P1107: Use masked actions, experience replay, and target networks.
+P1108: Add FedAvg
+P1109: Aggregate and broadcast network weights while preserving each SBS's replay buffer.
+P1110: Phase 5 — Experiments and report
+P1111: 0/3
+P1112: Implement comparison baselines
+P1113: Always ACTIVE, DDQN, DDQN + FedAvg.
+P1114: Run matched multi-seed experiments
+P1115: Same traffic conditions and seeds for fair comparisons.
+P1116: Generate final plots
+P1117: Power, reward, SINR, throughput, delay, packet loss, energy efficiency, MBS load, and switching.

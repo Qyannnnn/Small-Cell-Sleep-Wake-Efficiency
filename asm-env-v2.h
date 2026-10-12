@@ -15,6 +15,7 @@
 #define ASM_ENV_H
 
 #include "ns3/core-module.h"
+#include "methodology-formulas.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -43,7 +44,7 @@ enum class TransitionPhase : uint32_t
     WAKING = 2
 };
 static constexpr uint32_t NUM_MODES = 4;
-static constexpr uint32_t STATE_DIM = 10;
+static constexpr uint32_t STATE_DIM = 7;
 // Power model from the current proposal.
 static constexpr double POWER_ACTIVE_FULL = 22.70;
 static constexpr double POWER_ACTIVE_IDLE = 11.70;
@@ -191,6 +192,7 @@ class SmallCell
         m_mbsServiceFraction = 0.0;
         previousMode = m_mode;
         switchAcceptedThisStep = false;
+        switchDuration = 0.0;
     }
     double MeanDelay() const
     {
@@ -208,6 +210,9 @@ class SmallCell
     }
 
     // Public step statistics for easy logging.
+    uint32_t queueStart = 0;
+    double switchDuration = 0.0;
+    double physicalTransitionDuration = 0.0;
     uint32_t arrivals = 0;
     uint32_t servedBySbs = 0;
     uint32_t servedByMbs = 0;
@@ -295,6 +300,7 @@ class MacroCell
     {
         return m_originQueues.at(originSbsId).size();
     }
+    const std::deque<PacketInfo>& Queue(uint32_t id) const { return m_originQueues.at(id); }
     size_t TotalQueueSize() const
     {
         size_t total = 0;
@@ -348,16 +354,21 @@ class AsmEnvironment
         // Environment step
         double stepSeconds = 1e-3;
         // Reward weights
-        double wEnergy = 0.35;
-        double wService = 0.10;
-        double wLoss = 0.30;
-        double wDelay = 0.15;
-        double wSwitch = 0.10;
+        double trafficReference = 15.0;
+        double emaAlpha = 0.1;
+        double throughputReferenceBps = 96e6; // explicit modeled reference
+        double transitionPowerW = POWER_ACTIVE_IDLE; // DOCX unspecified
+        double wEnergy = 1.0;
+        double wService = 1.0;
+        double wLoss = 3.0;
+        double wDelay = 1.0;
+        double wSwitch = 0.2;
     };
     explicit AsmEnvironment(const Config& config)
         : m_config(config),
           m_mbs(config.numSbs)
     {
+        NS_ABORT_MSG_IF(m_config.trafficReference <= 0 || m_config.throughputReferenceBps <= 0, "references must be positive");
         NS_ABORT_MSG_IF(m_config.numSbs == 0, "numSbs must be positive");
         NS_ABORT_MSG_IF(m_config.uesPerSbs == 0, "uesPerSbs must be positive");
         NS_ABORT_MSG_IF(m_config.qMax == 0, "qMax must be positive");
@@ -395,6 +406,7 @@ class AsmEnvironment
         for (auto& sbs : m_sbs)
         {
             sbs.ResetStepStats();
+            sbs.queueStart = OwnedBacklog(sbs.Id());
         }
 
         // 2. Receive externally chosen action for each SBS.
@@ -502,7 +514,7 @@ class AsmEnvironment
         state.reserve(STATE_DIM);
         // 1. Estimated traffic demand
         const double trafficNorm =
-            Clamp01(sbs.estimatedTraffic / 15.0);
+            Clamp01(sbs.estimatedTraffic / m_config.trafficReference);
         // 2. Buffer occupancy
         const double bufferNorm =
             Clamp01(
@@ -557,11 +569,7 @@ class AsmEnvironment
         // 3. Downlink SINR (temporary placeholder)
         state.push_back(static_cast<float>(sinrNorm));
 
-        // 4-7. One-hot SBS operating mode
-        for (uint32_t mode = 0; mode < NUM_MODES; ++mode)
-        {
-            state.push_back(mode == currentMode ? 1.0f : 0.0f);
-        }
+        state.push_back(static_cast<float>(currentMode) / 3.0f);
 
         // 8. Remaining minimum dwell time
         state.push_back(static_cast<float>(Clamp01(dwellNorm)));
@@ -578,50 +586,29 @@ class AsmEnvironment
     // ------------------------------------------------------------------------
     // REWARD FOR ONE SBS
     // ------------------------------------------------------------------------
+    struct RewardTerms { double energy, throughput, loss, delay, switching; };
+    RewardTerms RewardComponents(uint32_t sbsId) const
+    {
+        const auto& sbs = m_sbs.at(sbsId);
+        double waitingAge = 0.0;
+        for (const auto& packet : sbs.m_queue)
+            waitingAge += std::max(0.0, m_now - packet.arrivalTime);
+        for (const auto& packet : m_mbs.Queue(sbsId))
+            waitingAge += std::max(0.0, m_now - packet.arrivalTime);
+        const double count = sbs.delayCount + OwnedBacklog(sbsId);
+        return {
+            formula::energy(sbs.powerW),
+            formula::throughput(ThroughputMbps(sbsId) * 1e6 * m_config.stepSeconds, m_config.stepSeconds, m_config.throughputReferenceBps),
+            formula::loss(sbs.TotalDropped(), sbs.queueStart, sbs.arrivals),
+            formula::delay(sbs.delaySum, waitingAge, sbs.delayCount, count - sbs.delayCount, m_config.dMaxSeconds),
+            formula::switching(sbs.m_mode != sbs.previousMode, sbs.physicalTransitionDuration)
+        };
+    }
     double Reward(uint32_t sbsId) const
     {
-        const SmallCell& sbs = m_sbs.at(sbsId);
-        const double arrivals =
-            std::max(1u, sbs.arrivals);
-        // Energy saving: ACTIVE receives no sleep-saving reward.
-        double energySaving = 0.0;
-        if (sbs.m_mode != SbsMode::ACTIVE)
-        {
-            energySaving =
-                Clamp01(
-                    (POWER_ACTIVE_FULL - sbs.powerW) /
-                    (POWER_ACTIVE_FULL - POWER_MODE[3]));
-        }
-
-        // Successful service
-        const double service =
-            Clamp01(
-                static_cast<double>(sbs.TotalServed()) /
-                arrivals);
-        // Packet loss
-        const double loss =
-            Clamp01(
-                static_cast<double>(sbs.TotalDropped()) /
-                arrivals);
-        // Delay
-        const double delay =
-            Clamp01(
-                sbs.MeanDelay() /
-                m_config.dMaxSeconds);
-        // CORRECTION 2
-        // Switching cost is binary.
-        // One accepted mode-change request = one switching event.
-        // The penalty is charged once when the request is accepted.
-        // Transition duration and its QoS effects are handled separately
-        // by the environment.
-        const double switchCost =
-            sbs.switchAcceptedThisStep ? 1.0 : 0.0;
-        return
-            m_config.wEnergy * energySaving * (1.0 - loss) +
-            m_config.wService * service -
-            m_config.wLoss * loss -
-            m_config.wDelay * delay -
-            m_config.wSwitch * switchCost;
+        const auto r = RewardComponents(sbsId);
+        return m_config.wEnergy*r.energy + m_config.wService*r.throughput
+             - m_config.wLoss*r.loss - m_config.wDelay*r.delay - m_config.wSwitch*r.switching;
     }
 
     // ------------------------------------------------------------------------
@@ -721,6 +708,8 @@ class AsmEnvironment
                 static_cast<uint32_t>(sbs.m_mode);
             sbs.m_targetMode = SbsMode::ACTIVE;
             sbs.m_phase = TransitionPhase::WAKING;
+            sbs.switchDuration = WAKE_TIME[currentMode];
+            sbs.physicalTransitionDuration = sbs.switchDuration;
             sbs.m_transitionEnd =
                 m_now + WAKE_TIME[currentMode];
         }
@@ -731,6 +720,8 @@ class AsmEnvironment
                 static_cast<uint32_t>(requestedMode);
             sbs.m_targetMode = requestedMode;
             sbs.m_phase = TransitionPhase::DEACTIVATING;
+            sbs.switchDuration = DEACT_TIME[requestedIndex];
+            sbs.physicalTransitionDuration = sbs.switchDuration;
             sbs.m_transitionEnd =
                 m_now + DEACT_TIME[requestedIndex];
             OffloadLocalQueueToMbs(sbsId);
@@ -830,8 +821,8 @@ class AsmEnvironment
 
         // Simple exponential traffic estimate.
         sbs.estimatedTraffic =
-            0.9 * sbs.estimatedTraffic +
-            0.1 * static_cast<double>(numArrivals);
+            (1.0 - m_config.emaAlpha) * sbs.estimatedTraffic +
+            m_config.emaAlpha * static_cast<double>(numArrivals);
     }
 
     // ------------------------------------------------------------------------
@@ -993,7 +984,7 @@ class AsmEnvironment
         // For V1, transition time is charged at ACTIVE_IDLE power.
         sbs.powerW =
             (
-                POWER_ACTIVE_IDLE *
+                m_config.transitionPowerW *
                     sbs.transitionTimeThisStep +
                 steadyPower *
                     steadyTime

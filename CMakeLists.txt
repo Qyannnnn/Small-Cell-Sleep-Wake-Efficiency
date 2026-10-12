@@ -81,4 +81,42 @@ build_exec(
         "${CMAKE_OUTPUT_DIRECTORY}/scratch/fyp-gym-bridge/"
 )
 
+# 5G-LENA runtime SBS radio-power control experiment
+# 1 MBS + 7 SBSs + 140 UEs
+# Separate from the original ASM integration test
+build_exec(
+    EXECNAME test-nr-radio-control
+    EXECNAME_PREFIX scratch_fyp-gym-bridge_
+    SOURCE_FILES
+        "${CMAKE_CURRENT_SOURCE_DIR}/test-nr-radio-control.cc"
+    LIBRARIES_TO_LINK
+        "${ns3-libs}"
+        "${ns3-contrib-libs}"
+    EXECUTABLE_DIRECTORY_PATH
+        "${CMAKE_OUTPUT_DIRECTORY}/scratch/fyp-gym-bridge/"
+)
 
+
+
+build_exec(
+ EXECNAME test-gym-bridge
+ EXECNAME_PREFIX scratch_fyp-gym-bridge_
+ SOURCE_FILES "${CMAKE_CURRENT_SOURCE_DIR}/test-gym-bridge.cc" "${CMAKE_CURRENT_SOURCE_DIR}/asm-gym-env.cc"
+ LIBRARIES_TO_LINK "${ns3-libs}" "${ns3-contrib-libs}"
+ EXECUTABLE_DIRECTORY_PATH "${CMAKE_OUTPUT_DIRECTORY}/scratch/fyp-gym-bridge/"
+)
+
+build_exec(EXECNAME fyp-logical-train EXECNAME_PREFIX scratch_fyp-gym-bridge_
+ SOURCE_FILES "${CMAKE_CURRENT_SOURCE_DIR}/fyp-logical-train.cc"
+ LIBRARIES_TO_LINK "${ns3-libs}" "${ns3-contrib-libs}"
+ EXECUTABLE_DIRECTORY_PATH "${CMAKE_OUTPUT_DIRECTORY}/scratch/fyp-gym-bridge/")
+
+build_exec(EXECNAME fyp-nr-train EXECNAME_PREFIX scratch_fyp-gym-bridge_
+ SOURCE_FILES "${CMAKE_CURRENT_SOURCE_DIR}/fyp-nr-train.cc"
+ LIBRARIES_TO_LINK "${ns3-libs}" "${ns3-contrib-libs}"
+ EXECUTABLE_DIRECTORY_PATH "${CMAKE_OUTPUT_DIRECTORY}/scratch/fyp-gym-bridge/")
+
+build_exec(EXECNAME test-methodology-environment EXECNAME_PREFIX scratch_fyp-gym-bridge_
+ SOURCE_FILES "${CMAKE_CURRENT_SOURCE_DIR}/test-methodology-environment.cc"
+ LIBRARIES_TO_LINK "${ns3-libs}" "${ns3-contrib-libs}"
+ EXECUTABLE_DIRECTORY_PATH "${CMAKE_OUTPUT_DIRECTORY}/scratch/fyp-gym-bridge/")

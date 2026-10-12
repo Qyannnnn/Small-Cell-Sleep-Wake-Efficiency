@@ -1,0 +1,12 @@
+--- a/scratch/CMakeLists.txt
++++ b/scratch/CMakeLists.txt
+@@ -1,3 +1,9 @@
++option(FYP_ONLY_SCRATCH "Build only the isolated FYP bridge scratch targets" OFF)
++if(FYP_ONLY_SCRATCH)
++  add_subdirectory(fyp-gym-bridge)
++  return()
++endif()
++
+ set(target_prefix scratch_)
+ 
+ function(create_scratch source_files)

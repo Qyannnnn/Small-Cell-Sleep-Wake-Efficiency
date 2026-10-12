@@ -1,0 +1,369 @@
+#include "ns3/applications-module.h"
+#include "ns3/core-module.h"
+#include "ns3/internet-module.h"
+#include "ns3/mobility-module.h"
+#include "ns3/network-module.h"
+#include "ns3/nr-module.h"
+#include "ns3/lte-ue-rrc.h"
+#include "ns3/point-to-point-module.h"
+#include "nr-training-controller.h"
+using namespace ns3;
+int main(int argc,char** argv) {
+ uint32_t openGymPort=0;
+ std::string diagnosticsPrefix;
+ bool diagnosticMcs0=false;
+ uint32_t numSbs=7,numUesPerSbs=2,steps=1000,seed=13; double load=1;
+ CommandLine cmd; cmd.AddValue("openGymPort","Optional ns3-gym port (0 uses stdio)",openGymPort); cmd.AddValue("numSbs","SBS count",numSbs); cmd.AddValue("uesPerSbs","UEs per SBS",numUesPerSbs); cmd.AddValue("steps","control steps",steps); cmd.AddValue("seed","seed",seed); cmd.AddValue("load","offered load",load); cmd.AddValue("diagnosticsPrefix","Optional CSV diagnostic prefix (empty disables)",diagnosticsPrefix); cmd.AddValue("diagnosticMcs0","Diagnostic-only MCS-0 control; requires diagnosticsPrefix",diagnosticMcs0); cmd.Parse(argc,argv);
+ NS_ABORT_MSG_IF(numSbs==0||numSbs>7||numUesPerSbs==0||steps==0||load<=0,"invalid configuration");
+ NS_ABORT_MSG_IF(diagnosticMcs0&&diagnosticsPrefix.empty(),"MCS-0 control requires diagnosticsPrefix");
+ RngSeedManager::SetSeed(seed); RngSeedManager::SetRun(1);
+ const uint32_t numMbs=1,numUes=numSbs*numUesPerSbs;
+    NodeContainer mbsNodes;
+    mbsNodes.Create(numMbs);
+
+    NodeContainer sbsNodes;
+    sbsNodes.Create(numSbs);
+
+    NodeContainer allGnbNodes;
+    allGnbNodes.Add(mbsNodes);
+    allGnbNodes.Add(sbsNodes);
+
+    std::cout << "Created " << mbsNodes.GetN()
+              << " MBS and " << sbsNodes.GetN()
+              << " SBS nodes." << std::endl;
+
+    // ------------------------------------------------------------
+    // 2. Position the base stations
+    // ------------------------------------------------------------
+
+    MobilityHelper mobility;
+    mobility.SetMobilityModel(
+        "ns3::ConstantPositionMobilityModel");
+
+    mobility.Install(allGnbNodes);
+
+    // MBS at the centre, height 25 m.
+    mbsNodes.Get(0)->GetObject<MobilityModel>()->SetPosition(
+        Vector(0.0, 0.0, 25.0));
+
+    // Seven SBSs, height 10 m.
+    const Vector sbsPositions[7] = {
+        Vector(100.0,    0.0, 10.0),
+        Vector(50.0,    86.6, 10.0),
+        Vector(-50.0,   86.6, 10.0),
+        Vector(-100.0,   0.0, 10.0),
+        Vector(-50.0,  -86.6, 10.0),
+        Vector(50.0,   -86.6, 10.0),
+        Vector(0.0,      0.0, 10.0)
+    };
+
+    for (uint32_t i = 0; i < numSbs; ++i)
+    {
+        sbsNodes.Get(i)->GetObject<MobilityModel>()
+            ->SetPosition(sbsPositions[i]);
+    }
+
+    std::cout << "Base station positions configured."
+              << std::endl;
+
+    // ------------------------------------------------------------
+    // 3. Create and position 140 UEs
+    // ------------------------------------------------------------
+
+    NodeContainer ueNodes;
+    ueNodes.Create(numUes);
+
+    mobility.Install(ueNodes);
+
+    const double pi = 3.14159265358979323846;
+
+    // For each SBS area:
+    //   10 UEs at radius 15 m
+    //   10 UEs at radius 30 m
+    for (uint32_t sbs = 0; sbs < numSbs; ++sbs)
+    {
+        Vector sbsPosition =
+            sbsNodes.Get(sbs)
+                ->GetObject<MobilityModel>()
+                ->GetPosition();
+
+        for (uint32_t ue = 0; ue < numUesPerSbs; ++ue)
+        {
+            const uint32_t ueIndex =
+                sbs * numUesPerSbs + ue;
+
+            const uint32_t positionOnRing = ue % 10;
+
+            const double radius =
+                (ue < 10) ? 15.0 : 30.0;
+
+            const double angle =
+                2.0 * pi * positionOnRing / 10.0;
+
+            const double x =
+                sbsPosition.x + radius * std::cos(angle);
+
+            const double y =
+                sbsPosition.y + radius * std::sin(angle);
+
+            ueNodes.Get(ueIndex)
+                ->GetObject<MobilityModel>()
+                ->SetPosition(Vector(x, y, 1.5));
+        }
+    }
+
+    std::cout << "Created and positioned "
+              << ueNodes.GetN()
+              << " UEs." << std::endl;
+
+    // ------------------------------------------------------------
+    // 4. Create 5G-LENA helpers
+    // ------------------------------------------------------------
+
+    Ptr<NrPointToPointEpcHelper> epcHelper =
+        CreateObject<NrPointToPointEpcHelper>();
+
+    Ptr<IdealBeamformingHelper> beamformingHelper =
+        CreateObject<IdealBeamformingHelper>();
+
+    Ptr<NrHelper> nrHelper =
+        CreateObject<NrHelper>();
+
+    nrHelper->SetBeamformingHelper(beamformingHelper);
+    nrHelper->SetEpcHelper(epcHelper);
+    nrHelper->SetSchedulerAttribute("StartingMcsDl", UintegerValue(1));
+    if(diagnosticMcs0)nrHelper->SetSchedulerAttribute("StartingMcsDl", UintegerValue(0));
+
+    std::cout << "5G-LENA helpers initialized."
+              << std::endl;
+
+    // ------------------------------------------------------------
+    // 5. Configure NR operating band
+    // ------------------------------------------------------------
+
+    // Reuse settings from the verified connectivity test.
+    // Frequency, bandwidth and UMi scenario are selected values,
+    // not untouched 5G-LENA defaults.
+    const double centralFrequency = 3.5e9;
+    const double bandwidth = 20e6;
+    const uint8_t numCcPerBand = 1;
+
+    CcBwpCreator ccBwpCreator;
+
+    CcBwpCreator::SimpleOperationBandConf bandConf(
+        centralFrequency,
+        bandwidth,
+        numCcPerBand,
+        BandwidthPartInfo::UMi_StreetCanyon);
+
+    OperationBandInfo band =
+        ccBwpCreator.CreateOperationBandContiguousCc(bandConf);
+
+    nrHelper->InitializeOperationBand(&band);
+
+    BandwidthPartInfoPtrVector allBwps =
+        CcBwpCreator::GetAllBwps({band});
+
+    std::cout << "NR operating band configured: "
+              << "3.5 GHz, 20 MHz." << std::endl;
+
+    // ------------------------------------------------------------
+    // 6. Install NR devices
+    // ------------------------------------------------------------
+
+    // gNB index 0 is the MBS.
+    // gNB indices 1-7 are the SBSs.
+    NetDeviceContainer gnbNetDev =
+        nrHelper->InstallGnbDevice(allGnbNodes, allBwps);
+
+    std::ofstream schedulerSettings;
+    if(!diagnosticsPrefix.empty()) {
+        schedulerSettings.open(diagnosticsPrefix+"-scheduler.csv");
+        if(!schedulerSettings)throw std::runtime_error("Cannot open scheduler settings CSV");
+        schedulerSettings<<"gnb_index,sbs,scheduler_type,starting_mcs_dl,fixed_mcs_dl,one_symbol_tb_bytes\n";
+    }
+    for(uint32_t i=0;i<gnbNetDev.GetN();i++) {
+        auto scheduler=DynamicCast<NrMacSchedulerNs3>(nrHelper->GetScheduler(gnbNetDev.Get(i),0));
+        NS_ABORT_MSG_IF(!scheduler||scheduler->GetStartMcsDl()!=(diagnosticMcs0?0:1)||scheduler->IsDlMcsFixed(),"Startup MCS or adaptive MCS verification failed");
+        NS_ABORT_MSG_IF(scheduler->GetInstanceTypeId()!=NrMacSchedulerTdmaRR::GetTypeId(),"Unexpected scheduler algorithm");
+        if(schedulerSettings)schedulerSettings<<i<<','<<int(i)-1<<','<<scheduler->GetInstanceTypeId().GetName()<<','<<unsigned(scheduler->GetStartMcsDl())<<','<<scheduler->IsDlMcsFixed()<<','<<scheduler->GetDlAmc()->CalculateTbSize(scheduler->GetStartMcsDl(),53)<<'\n';
+    }
+    NetDeviceContainer ueNetDev =
+        nrHelper->InstallUeDevice(ueNodes, allBwps);
+
+    for (uint32_t i = 0; i < gnbNetDev.GetN(); ++i)
+    {
+        nrHelper->GetGnbPhy(gnbNetDev.Get(i), 0)
+            ->SetAttribute(
+                "Numerology",
+                UintegerValue(1));
+
+        // Provisional test value; MBS and SBS transmit powers
+        // will be reviewed for the final experiments.
+        nrHelper->GetGnbPhy(gnbNetDev.Get(i), 0)
+            ->SetAttribute(
+                "TxPower",
+                DoubleValue(23.0));
+
+        DynamicCast<NrGnbNetDevice>(
+            gnbNetDev.Get(i))->UpdateConfig();
+    }
+
+    for (uint32_t i = 0; i < ueNetDev.GetN(); ++i)
+    {
+        DynamicCast<NrUeNetDevice>(
+            ueNetDev.Get(i))->UpdateConfig();
+    }
+
+    std::cout << "Installed " << gnbNetDev.GetN()
+              << " NR gNB devices and "
+              << ueNetDev.GetN()
+              << " NR UE devices." << std::endl;
+
+    // ------------------------------------------------------------
+    // 7. Connect remote host to 5G core
+    // ------------------------------------------------------------
+
+    Ptr<Node> pgw = epcHelper->GetPgwNode();
+
+    NodeContainer remoteHostContainer;
+    remoteHostContainer.Create(1);
+
+    Ptr<Node> remoteHost =
+        remoteHostContainer.Get(0);
+
+    InternetStackHelper internet;
+    internet.Install(remoteHostContainer);
+
+    PointToPointHelper p2ph;
+
+    p2ph.SetDeviceAttribute(
+        "DataRate",
+        DataRateValue(DataRate("100Gb/s")));
+
+    p2ph.SetChannelAttribute(
+        "Delay",
+        TimeValue(MilliSeconds(1)));
+
+    NetDeviceContainer internetDevices =
+        p2ph.Install(pgw, remoteHost);
+
+    // Diagnostic: capture packets on the remote-host to PGW link.
+
+
+    Ipv4AddressHelper ipv4h;
+    ipv4h.SetBase("1.0.0.0", "255.0.0.0");
+
+    Ipv4InterfaceContainer internetIpIfaces =
+        ipv4h.Assign(internetDevices);
+
+    std::cout << "Remote host connected to 5G core."
+              << std::endl;
+
+    // ------------------------------------------------------------
+    // 8. Configure remote host routing
+    // ------------------------------------------------------------
+
+    Ipv4StaticRoutingHelper ipv4RoutingHelper;
+
+    Ptr<Ipv4StaticRouting> remoteHostStaticRouting =
+        ipv4RoutingHelper.GetStaticRouting(
+            remoteHost->GetObject<Ipv4>());
+
+    remoteHostStaticRouting->AddNetworkRouteTo(
+        Ipv4Address("7.0.0.0"),
+        Ipv4Mask("255.0.0.0"),
+        1);
+
+    std::cout << "Remote host routing configured."
+              << std::endl;
+
+    // ------------------------------------------------------------
+    // 9. Assign IP addresses to all UEs
+    // ------------------------------------------------------------
+
+    internet.Install(ueNodes);
+
+    Ipv4InterfaceContainer ueIpIface =
+        epcHelper->AssignUeIpv4Address(ueNetDev);
+
+    for (uint32_t i = 0; i < ueNodes.GetN(); ++i)
+    {
+        Ptr<Ipv4StaticRouting> ueStaticRouting =
+            ipv4RoutingHelper.GetStaticRouting(
+                ueNodes.Get(i)->GetObject<Ipv4>());
+
+        ueStaticRouting->SetDefaultRoute(
+            epcHelper->GetUeDefaultGatewayAddress(),
+            1);
+    }
+
+    std::cout << "Assigned IP addresses to "
+              << ueIpIface.GetN()
+              << " UEs." << std::endl;
+
+    std::cout << "First UE IP: "
+            << ueIpIface.GetAddress(0) << std::endl;
+
+    std::cout << "Last UE IP: "
+            << ueIpIface.GetAddress(numUes - 1) << std::endl;
+
+    // ------------------------------------------------------------
+    // 10. Attach UEs to the nearest gNB
+    // ------------------------------------------------------------
+
+    std::cout << "\n=== NR gNB CELL MAPPING ===\n";
+
+    for (uint32_t i = 0; i < gnbNetDev.GetN(); ++i)
+    {
+        Ptr<NrGnbNetDevice> gnb =
+            DynamicCast<NrGnbNetDevice>(gnbNetDev.Get(i));
+
+        std::cout << (i == 0 ? "MBS" : "SBS")
+                << " index=" << i
+                << " cellId=" << gnb->GetCellId()
+                << std::endl;
+    }
+
+    // Explicit owner association; strongest-RSRP dynamic reassociation is future work.
+    for (uint32_t i=0;i<numUes;i++) nrHelper->AttachToEnb(ueNetDev.Get(i),gnbNetDev.Get(i/numUesPerSbs+1));
+    fyp::NrTrainingController controller(numSbs,numUesPerSbs,steps,load);
+    if(openGymPort)controller.ConfigureGym(openGymPort);
+    if(!diagnosticsPrefix.empty())controller.ConfigureDiagnostics(diagnosticsPrefix);
+    controller.Setup(remoteHost,ueNodes,ueIpIface,gnbNetDev);
+    for(uint32_t i=0;i<numUes;i++) nrHelper->GetUePhy(ueNetDev.Get(i),0)->TraceConnectWithoutContext("DlDataSinr",MakeBoundCallback(+[](fyp::NrTrainingController* c,uint32_t u,uint16_t cell,uint16_t rnti,double sinr,uint16_t bwp,uint8_t stream){ c->Sinr(u,cell,rnti,sinr,bwp,stream); },&controller,i));
+    if(controller.HasDiagnostics())for(uint32_t i=0;i<numUes;i++) {
+        auto uePhy=nrHelper->GetUePhy(ueNetDev.Get(i),0);
+        for(uint8_t stream=0;stream<uePhy->GetNumberOfStreams();stream++) {
+            bool connected=uePhy->GetSpectrumPhy(stream)->TraceConnectWithoutContext("RxPacketTraceUe",MakeBoundCallback(+[](fyp::NrTrainingController* c,uint32_t u,RxPacketTraceParams p){c->Tb(u,p);},&controller,i));
+            NS_ABORT_MSG_IF(!connected,"Cannot connect NR TB diagnostic trace");
+        }
+    }
+    if(controller.HasDiagnostics())for(uint32_t i=0;i<numSbs;i++) {
+        bool connected=nrHelper->GetScheduler(gnbNetDev.Get(i+1),0)->TraceConnectWithoutContext("DlTbGrant",MakeBoundCallback(+[](fyp::NrTrainingController* c,uint32_t s,uint16_t r,uint8_t stream,uint8_t mcs,uint32_t rbg,uint32_t bytes,bool rejected){c->Grant(s,r,stream,mcs,rbg,bytes,rejected);},&controller,i));
+        NS_ABORT_MSG_IF(!connected,"Cannot connect candidate TB grant diagnostic");
+    }
+    if(controller.HasDiagnostics())for(uint32_t i=0;i<numSbs;i++) {
+        auto spectrum=nrHelper->GetGnbPhy(gnbNetDev.Get(i+1),0)->GetSpectrumPhy(0);
+        bool data=spectrum->TraceConnectWithoutContext("TxPacketBurstTrace",MakeBoundCallback(+[](fyp::NrTrainingController* c,uint32_t s,Ptr<const PacketBurst> burst,Time duration){c->Radio(s,burst,duration);},&controller,i));
+        bool ctrl=spectrum->TraceConnectWithoutContext("TxCtrlTrace",MakeBoundCallback(+[](fyp::NrTrainingController* c,uint32_t s,Time duration){c->Control(s,duration);},&controller,i));
+        NS_ABORT_MSG_IF(!data||!ctrl,"Cannot connect PHY transmission diagnostics");
+    }
+    std::cout << "UE attachment initiated."
+              << std::endl;
+
+    Simulator::Schedule(Seconds(.5),&fyp::NrTrainingController::Start,&controller);
+    Simulator::Stop(Seconds(.5+steps*.001+.001));
+    Simulator::Run();
+    if(controller.HasDiagnostics()) {
+        std::ofstream mapping(diagnosticsPrefix+"-ue-mapping.csv");
+        if(!mapping)throw std::runtime_error("Cannot open UE diagnostic mapping");
+        mapping<<"ue,sbs,ip,expected_cell_id,actual_cell_id,rrc_cell_id,rnti,rrc_state\n";
+        for(uint32_t i=0;i<numUes;i++) {
+            auto ue=DynamicCast<NrUeNetDevice>(ueNetDev.Get(i));
+            auto rrc=ue->GetRrc();
+            mapping<<i<<','<<i/numUesPerSbs<<','<<ueIpIface.GetAddress(i)<<','<<DynamicCast<NrGnbNetDevice>(gnbNetDev.Get(i/numUesPerSbs+1))->GetCellId()<<','<<ue->GetCellId()<<','<<rrc->GetCellId()<<','<<rrc->GetRnti()<<','<<rrc->GetState()<<'\n';
+        }
+    }
+    Simulator::Destroy(); return 0;
+}
