@@ -1,0 +1,64 @@
+{
+  "single": {
+    "steps": 128,
+    "agents": 1,
+    "totals": {
+      "generated": 58,
+      "delivered": 55,
+      "dropped": 0,
+      "waiting": 3,
+      "late_rx_ignored": 0
+    },
+    "overflow": 0,
+    "expiry": 0,
+    "send_failures": 0,
+    "mean_delay_ms": 8.132160909090917,
+    "modeled_sbs_energy_j": 0.92476955,
+    "optimizer_updates": [
+      65
+    ],
+    "mean_training_loss": 0.10601121863493553,
+    "action_counts": {
+      "1": 26,
+      "0": 39,
+      "3": 47,
+      "2": 16
+    },
+    "new_data_frames_while_unavailable": 59,
+    "repeat_without_radio_diagnostics": "PASS: all transitions exactly identical"
+  },
+  "seven": {
+    "steps": 80,
+    "agents": 7,
+    "totals": {
+      "generated": 349,
+      "delivered": 205,
+      "dropped": 24,
+      "waiting": 120,
+      "late_rx_ignored": 0
+    },
+    "overflow": 0,
+    "expiry": 24,
+    "send_failures": 0,
+    "mean_delay_ms": 11.754197804878048,
+    "modeled_sbs_energy_j": 3.7061153,
+    "optimizer_updates": [
+      17,
+      17,
+      17,
+      17,
+      17,
+      17,
+      17
+    ],
+    "mean_training_loss": 0.24604787176647105,
+    "action_counts": {
+      "1": 42,
+      "0": 146,
+      "3": 319,
+      "2": 53
+    },
+    "new_data_frames_while_unavailable": 110,
+    "fedavg": "PASS: one event; seven saved online networks exactly equal"
+  }
+}
