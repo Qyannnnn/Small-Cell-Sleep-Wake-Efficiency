@@ -25,3 +25,27 @@ checkpoints/
 *.pth
 *.pt
 *.pkl
+
+# Additional development artifacts and private material
+cmake-cache/
+*.pcap
+*.pcapng
+*.tmp
+.env
+.env.*
+*.pem
+*.key
+CP2_methodology_reference.docx
+**/source-before/
+# Dated experiments are staged by an explicit reviewed allowlist.
+overnight/**
+!overnight/*/
+!overnight/*/REPORT.md
+!overnight/*/OFFLOADING_DESIGN.md
+!overnight/*/run.py
+!overnight/*/run-experiments.py
+!overnight/*/analyze.py
+!overnight/*/cp2-source-excerpts.txt
+!overnight/sleep-service-20261012/summary.csv
+!overnight/sleep-service-20261012/phases.csv
+!overnight/sleep-service-20261012/packet-evidence.json
