@@ -1,0 +1,374 @@
+[0/2] Re-checking globbed directories...
+ninja: no work to do.
+=== V1 ASM Environment Verification ===
+
+============================================================
+TEST A: NORMAL LOAD + PARTIAL-STEP TRANSITION
+============================================================
+
+Step 1 time=1.000 ms MBS-free=1.000
+SBS0 mode=ACTIVE localQ=0 mbsQ=0 totalQ=0/50 arrivals=7 servedBySbs=7 servedByMbs=0 throughput=67.200 Mbps overflowDrop=0 delayDrop=0 selfFrac=1.000 mbsFrac=0.000 power=19.40 W meanDelay=1.000 ms reward=0.097 switch=0
+  state=[0.047, 0.000, 0.550, 0.000, 0.000, 0.000, 1.000]
+SBS1 mode=ACTIVE localQ=0 mbsQ=0 totalQ=0/50 arrivals=6 servedBySbs=6 servedByMbs=0 throughput=57.600 Mbps overflowDrop=0 delayDrop=0 selfFrac=1.000 mbsFrac=0.000 power=18.30 W meanDelay=1.000 ms reward=0.097 switch=0
+  state=[0.040, 0.000, 0.550, 0.000, 0.000, 0.000, 1.000]
+
+Step 2 time=2.000 ms MBS-free=1.000
+SBS0 mode=ACTIVE localQ=0 mbsQ=0 totalQ=0/50 arrivals=6 servedBySbs=6 servedByMbs=0 throughput=57.600 Mbps overflowDrop=0 delayDrop=0 selfFrac=1.000 mbsFrac=0.000 power=18.30 W meanDelay=1.000 ms reward=0.097 switch=0
+  state=[0.082, 0.000, 0.550, 0.000, 0.000, 0.000, 1.000]
+SBS1 mode=ACTIVE localQ=0 mbsQ=0 totalQ=0/50 arrivals=8 servedBySbs=8 servedByMbs=0 throughput=76.800 Mbps overflowDrop=0 delayDrop=0 selfFrac=1.000 mbsFrac=0.000 power=20.50 W meanDelay=1.000 ms reward=0.097 switch=0
+  state=[0.089, 0.000, 0.550, 0.000, 0.000, 0.000, 1.000]
+
+Step 3 time=3.000 ms MBS-free=1.000
+SBS0 mode=ACTIVE localQ=0 mbsQ=0 totalQ=0/50 arrivals=4 servedBySbs=4 servedByMbs=0 throughput=38.400 Mbps overflowDrop=0 delayDrop=0 selfFrac=1.000 mbsFrac=0.000 power=16.10 W meanDelay=1.000 ms reward=0.097 switch=0
+  state=[0.100, 0.000, 0.550, 0.000, 0.000, 0.000, 1.000]
+SBS1 mode=ACTIVE localQ=0 mbsQ=0 totalQ=0/50 arrivals=7 servedBySbs=7 servedByMbs=0 throughput=67.200 Mbps overflowDrop=0 delayDrop=0 selfFrac=1.000 mbsFrac=0.000 power=19.40 W meanDelay=1.000 ms reward=0.097 switch=0
+  state=[0.127, 0.000, 0.550, 0.000, 0.000, 0.000, 1.000]
+
+>>> Request SBS0 -> SM2
+
+Step 4 time=4.000 ms MBS-free=0.650
+SBS0 mode=SM2 localQ=0 mbsQ=0 totalQ=0/50 arrivals=7 servedBySbs=0 servedByMbs=7 throughput=67.200 Mbps overflowDrop=0 delayDrop=0 selfFrac=0.000 mbsFrac=0.500 power=6.83 W meanDelay=1.000 ms reward=0.254 switch=1
+  state=[0.137, 0.000, 0.550, 0.667, 0.500, 0.000, 0.650]
+SBS1 mode=ACTIVE localQ=0 mbsQ=0 totalQ=0/50 arrivals=6 servedBySbs=6 servedByMbs=0 throughput=57.600 Mbps overflowDrop=0 delayDrop=0 selfFrac=1.000 mbsFrac=0.000 power=18.30 W meanDelay=1.000 ms reward=0.097 switch=0
+  state=[0.154, 0.000, 0.800, 0.000, 0.000, 0.000, 0.650]
+
+Step 5 time=5.000 ms MBS-free=0.850
+SBS0 mode=SM2 localQ=0 mbsQ=0 totalQ=0/50 arrivals=3 servedBySbs=0 servedByMbs=3 throughput=28.800 Mbps overflowDrop=0 delayDrop=0 selfFrac=0.000 mbsFrac=1.000 power=1.95 W meanDelay=1.000 ms reward=0.433 switch=0
+  state=[0.143, 0.000, 0.550, 0.667, 0.000, 0.000, 0.850]
+SBS1 mode=ACTIVE localQ=1 mbsQ=0 totalQ=1/50 arrivals=11 servedBySbs=10 servedByMbs=0 throughput=96.000 Mbps overflowDrop=0 delayDrop=0 selfFrac=1.000 mbsFrac=0.000 power=22.70 W meanDelay=1.000 ms reward=0.088 switch=0
+  state=[0.212, 0.020, 0.800, 0.000, 0.000, 0.000, 0.850]
+
+Step 6 time=6.000 ms MBS-free=0.500
+SBS0 mode=SM2 localQ=0 mbsQ=0 totalQ=0/50 arrivals=10 servedBySbs=0 servedByMbs=10 throughput=96.000 Mbps overflowDrop=0 delayDrop=0 selfFrac=0.000 mbsFrac=1.000 power=1.95 W meanDelay=1.000 ms reward=0.433 switch=0
+  state=[0.196, 0.000, 0.550, 0.667, 0.000, 0.000, 0.500]
+SBS1 mode=ACTIVE localQ=0 mbsQ=0 totalQ=0/50 arrivals=5 servedBySbs=6 servedByMbs=0 throughput=57.600 Mbps overflowDrop=0 delayDrop=0 selfFrac=1.000 mbsFrac=0.000 power=18.30 W meanDelay=1.167 ms reward=0.097 switch=0
+  state=[0.224, 0.000, 0.800, 0.000, 0.000, 0.000, 0.500]
+
+Step 7 time=7.000 ms MBS-free=0.850
+SBS0 mode=SM2 localQ=0 mbsQ=0 totalQ=0/50 arrivals=3 servedBySbs=0 servedByMbs=3 throughput=28.800 Mbps overflowDrop=0 delayDrop=0 selfFrac=0.000 mbsFrac=1.000 power=1.95 W meanDelay=1.000 ms reward=0.433 switch=0
+  state=[0.196, 0.000, 0.550, 0.667, 0.000, 0.000, 0.850]
+SBS1 mode=ACTIVE localQ=0 mbsQ=0 totalQ=0/50 arrivals=4 servedBySbs=4 servedByMbs=0 throughput=38.400 Mbps overflowDrop=0 delayDrop=0 selfFrac=1.000 mbsFrac=0.000 power=16.10 W meanDelay=1.000 ms reward=0.097 switch=0
+  state=[0.229, 0.000, 0.800, 0.000, 0.000, 0.000, 0.850]
+
+>>> Request SBS0 -> ACTIVE
+
+Step 8 time=8.000 ms MBS-free=0.650
+SBS0 mode=ACTIVE localQ=0 mbsQ=0 totalQ=0/50 arrivals=7 servedBySbs=0 servedByMbs=7 throughput=67.200 Mbps overflowDrop=0 delayDrop=0 selfFrac=0.500 mbsFrac=0.000 power=11.70 W meanDelay=1.000 ms reward=-0.003 switch=1
+  state=[0.223, 0.000, 0.550, 0.000, 0.000, 0.000, 0.650]
+SBS1 mode=ACTIVE localQ=0 mbsQ=0 totalQ=0/50 arrivals=1 servedBySbs=1 servedByMbs=0 throughput=9.600 Mbps overflowDrop=0 delayDrop=0 selfFrac=1.000 mbsFrac=0.000 power=12.80 W meanDelay=1.000 ms reward=0.097 switch=0
+  state=[0.212, 0.000, 0.550, 0.000, 0.000, 0.000, 0.650]
+
+============================================================
+TEST B: BOTH SBSs SLEEP + CONGESTION + RR + DROPS
+============================================================
+
+Step 1 time=1.000 ms MBS-free=1.000
+SBS0 mode=ACTIVE localQ=3 mbsQ=0 totalQ=3/12 arrivals=8 servedBySbs=5 servedByMbs=0 throughput=48.000 Mbps overflowDrop=0 delayDrop=0 selfFrac=1.000 mbsFrac=0.000 power=22.70 W meanDelay=1.000 ms reward=0.013 switch=0
+  state=[0.053, 0.250, 0.550, 0.000, 0.000, 0.000, 1.000]
+SBS1 mode=ACTIVE localQ=7 mbsQ=0 totalQ=7/12 arrivals=12 servedBySbs=5 servedByMbs=0 throughput=48.000 Mbps overflowDrop=0 delayDrop=0 selfFrac=1.000 mbsFrac=0.000 power=22.70 W meanDelay=1.000 ms reward=-0.008 switch=0
+  state=[0.080, 0.583, 0.550, 0.000, 0.000, 0.000, 1.000]
+
+>>> Request BOTH SBSs -> SM2
+
+Step 2 time=2.000 ms MBS-free=0.000
+SBS0 mode=SM2 localQ=0 mbsQ=9 totalQ=9/12 arrivals=9 servedBySbs=0 servedByMbs=3 throughput=28.800 Mbps overflowDrop=0 delayDrop=0 selfFrac=0.000 mbsFrac=0.500 power=6.83 W meanDelay=2.000 ms reward=0.091 switch=1
+  state=[0.108, 0.750, 0.800, 0.667, 0.500, 0.000, 0.000]
+SBS1 mode=SM2 localQ=0 mbsQ=10 totalQ=10/12 arrivals=10 servedBySbs=0 servedByMbs=2 throughput=19.200 Mbps overflowDrop=5 delayDrop=0 selfFrac=0.000 mbsFrac=0.500 power=6.83 W meanDelay=2.000 ms reward=-0.201 switch=1
+  state=[0.139, 0.833, 0.800, 0.667, 0.500, 0.000, 0.000]
+
+Step 3 time=3.000 ms MBS-free=0.000
+SBS0 mode=SM2 localQ=0 mbsQ=10 totalQ=10/12 arrivals=8 servedBySbs=0 servedByMbs=2 throughput=19.200 Mbps overflowDrop=5 delayDrop=0 selfFrac=0.000 mbsFrac=1.000 power=1.95 W meanDelay=2.000 ms reward=-0.136 switch=0
+  state=[0.151, 0.833, 0.800, 0.667, 0.000, 0.000, 0.000]
+SBS1 mode=SM2 localQ=0 mbsQ=4 totalQ=4/12 arrivals=6 servedBySbs=0 servedByMbs=3 throughput=28.800 Mbps overflowDrop=4 delayDrop=5 selfFrac=0.000 mbsFrac=1.000 power=1.95 W meanDelay=2.000 ms reward=-0.350 switch=0
+  state=[0.165, 0.333, 0.800, 0.667, 0.000, 0.000, 0.000]
+
+Step 4 time=4.000 ms MBS-free=0.000
+SBS0 mode=SM2 localQ=0 mbsQ=2 totalQ=2/12 arrivals=6 servedBySbs=0 servedByMbs=3 throughput=28.800 Mbps overflowDrop=4 delayDrop=7 selfFrac=0.000 mbsFrac=1.000 power=1.95 W meanDelay=2.000 ms reward=-0.350 switch=0
+  state=[0.175, 0.167, 0.800, 0.667, 0.000, 0.000, 0.000]
+SBS1 mode=SM2 localQ=0 mbsQ=8 totalQ=8/12 arrivals=9 servedBySbs=0 servedByMbs=2 throughput=19.200 Mbps overflowDrop=1 delayDrop=2 selfFrac=0.000 mbsFrac=1.000 power=1.95 W meanDelay=2.000 ms reward=0.046 switch=0
+  state=[0.208, 0.667, 0.800, 0.667, 0.000, 0.000, 0.000]
+
+Step 5 time=5.000 ms MBS-free=0.000
+SBS0 mode=SM2 localQ=0 mbsQ=10 totalQ=10/12 arrivals=14 servedBySbs=0 servedByMbs=2 throughput=19.200 Mbps overflowDrop=4 delayDrop=0 selfFrac=0.000 mbsFrac=1.000 power=1.95 W meanDelay=2.000 ms reward=0.069 switch=0
+  state=[0.251, 0.833, 0.800, 0.667, 0.000, 0.000, 0.000]
+SBS1 mode=SM2 localQ=0 mbsQ=9 totalQ=9/12 arrivals=10 servedBySbs=0 servedByMbs=3 throughput=28.800 Mbps overflowDrop=6 delayDrop=0 selfFrac=0.000 mbsFrac=1.000 power=1.95 W meanDelay=2.000 ms reward=-0.116 switch=0
+  state=[0.254, 0.750, 0.800, 0.667, 0.000, 0.000, 0.000]
+
+Step 6 time=6.000 ms MBS-free=0.000
+SBS0 mode=SM2 localQ=0 mbsQ=9 totalQ=9/12 arrivals=9 servedBySbs=0 servedByMbs=3 throughput=28.800 Mbps overflowDrop=7 delayDrop=0 selfFrac=0.000 mbsFrac=1.000 power=1.95 W meanDelay=2.000 ms reward=-0.225 switch=0
+  state=[0.286, 0.750, 0.800, 0.667, 0.000, 0.000, 0.000]
+SBS1 mode=SM2 localQ=0 mbsQ=5 totalQ=5/12 arrivals=5 servedBySbs=0 servedByMbs=2 throughput=19.200 Mbps overflowDrop=2 delayDrop=5 selfFrac=0.000 mbsFrac=1.000 power=1.95 W meanDelay=2.000 ms reward=-0.360 switch=0
+  state=[0.262, 0.417, 0.800, 0.667, 0.000, 0.000, 0.000]
+
+Step 7 time=7.000 ms MBS-free=0.000
+SBS0 mode=SM2 localQ=0 mbsQ=3 totalQ=3/12 arrivals=10 servedBySbs=0 servedByMbs=2 throughput=19.200 Mbps overflowDrop=7 delayDrop=7 selfFrac=0.000 mbsFrac=1.000 power=1.95 W meanDelay=2.000 ms reward=-0.380 switch=0
+  state=[0.324, 0.250, 0.800, 0.667, 0.000, 0.000, 0.000]
+SBS1 mode=SM2 localQ=0 mbsQ=7 totalQ=7/12 arrivals=11 servedBySbs=0 servedByMbs=3 throughput=28.800 Mbps overflowDrop=4 delayDrop=2 selfFrac=0.000 mbsFrac=1.000 power=1.95 W meanDelay=2.000 ms reward=-0.084 switch=0
+  state=[0.309, 0.583, 0.800, 0.667, 0.000, 0.000, 0.000]
+
+Step 8 time=8.000 ms MBS-free=0.000
+SBS0 mode=SM2 localQ=0 mbsQ=9 totalQ=9/12 arrivals=9 servedBySbs=0 servedByMbs=3 throughput=28.800 Mbps overflowDrop=0 delayDrop=0 selfFrac=0.000 mbsFrac=1.000 power=1.95 W meanDelay=2.000 ms reward=0.270 switch=0
+  state=[0.352, 0.750, 0.800, 0.667, 0.000, 0.000, 0.000]
+SBS1 mode=SM2 localQ=0 mbsQ=10 totalQ=10/12 arrivals=5 servedBySbs=0 servedByMbs=2 throughput=19.200 Mbps overflowDrop=0 delayDrop=0 selfFrac=0.000 mbsFrac=1.000 power=1.95 W meanDelay=2.000 ms reward=0.276 switch=0
+  state=[0.312, 0.833, 0.800, 0.667, 0.000, 0.000, 0.000]
+
+Step 9 time=9.000 ms MBS-free=0.000
+SBS0 mode=SM2 localQ=0 mbsQ=10 totalQ=10/12 arrivals=13 servedBySbs=0 servedByMbs=2 throughput=19.200 Mbps overflowDrop=10 delayDrop=0 selfFrac=0.000 mbsFrac=1.000 power=1.95 W meanDelay=2.000 ms reward=-0.238 switch=0
+  state=[0.403, 0.833, 0.800, 0.667, 0.000, 0.000, 0.000]
+SBS1 mode=SM2 localQ=0 mbsQ=4 totalQ=4/12 arrivals=10 servedBySbs=0 servedByMbs=3 throughput=28.800 Mbps overflowDrop=8 delayDrop=5 selfFrac=0.000 mbsFrac=1.000 power=1.95 W meanDelay=2.000 ms reward=-0.370 switch=0
+  state=[0.347, 0.333, 0.800, 0.667, 0.000, 0.000, 0.000]
+
+Step 10 time=10.000 ms MBS-free=0.000
+SBS0 mode=SM2 localQ=0 mbsQ=2 totalQ=2/12 arrivals=9 servedBySbs=0 servedByMbs=3 throughput=28.800 Mbps overflowDrop=7 delayDrop=7 selfFrac=0.000 mbsFrac=1.000 power=1.95 W meanDelay=2.000 ms reward=-0.367 switch=0
+  state=[0.423, 0.167, 0.800, 0.667, 0.000, 0.000, 0.000]
+SBS1 mode=SM2 localQ=0 mbsQ=8 totalQ=8/12 arrivals=8 servedBySbs=0 servedByMbs=2 throughput=19.200 Mbps overflowDrop=0 delayDrop=2 selfFrac=0.000 mbsFrac=1.000 power=1.95 W meanDelay=2.000 ms reward=0.102 switch=0
+  state=[0.366, 0.667, 0.800, 0.667, 0.000, 0.000, 0.000]
+
+Step 11 time=11.000 ms MBS-free=0.000
+SBS0 mode=SM2 localQ=0 mbsQ=6 totalQ=6/12 arrivals=6 servedBySbs=0 servedByMbs=2 throughput=19.200 Mbps overflowDrop=0 delayDrop=0 selfFrac=0.000 mbsFrac=1.000 power=1.95 W meanDelay=2.000 ms reward=0.270 switch=0
+  state=[0.421, 0.500, 0.800, 0.667, 0.000, 0.000, 0.000]
+SBS1 mode=SM2 localQ=0 mbsQ=9 totalQ=9/12 arrivals=9 servedBySbs=0 servedByMbs=3 throughput=28.800 Mbps overflowDrop=5 delayDrop=0 selfFrac=0.000 mbsFrac=1.000 power=1.95 W meanDelay=2.000 ms reward=-0.084 switch=0
+  state=[0.389, 0.750, 0.800, 0.667, 0.000, 0.000, 0.000]
+
+Watch for:
+  buffer growing when arrivals exceed service
+  servedByMbs alternating fairly between SBS0/SBS1
+  overflowDrop when buffer is full
+  delayDrop when waiting time reaches Dmax
+
+============================================================
+TEST C: SM3 TRANSITION + DWELL + ACTION MASK
+============================================================
+
+Step 1 time=1.000 ms MBS-free=1.000
+SBS0 mode=ACTIVE localQ=0 mbsQ=0 totalQ=0/50 arrivals=3 servedBySbs=3 servedByMbs=0 throughput=28.800 Mbps overflowDrop=0 delayDrop=0 selfFrac=1.000 mbsFrac=0.000 power=15.00 W meanDelay=1.000 ms reward=0.097 switch=0
+  state=[0.020, 0.000, 0.550, 0.000, 0.000, 0.000, 1.000]
+SBS1 mode=ACTIVE localQ=0 mbsQ=0 totalQ=0/50 arrivals=3 servedBySbs=3 servedByMbs=0 throughput=28.800 Mbps overflowDrop=0 delayDrop=0 selfFrac=1.000 mbsFrac=0.000 power=15.00 W meanDelay=1.000 ms reward=0.097 switch=0
+  state=[0.020, 0.000, 0.550, 0.000, 0.000, 0.000, 1.000]
+  mask SBS0 [ACTIVE, SM1, SM2, SM3] = [1, 1, 1, 1]   (1=feasible, 0=blocked)
+
+>>> Request SBS0 -> SM3
+SM3 deactivation time = 5 ms, so the transition should span
+five 1-ms environment steps. During those steps other actions
+must be blocked.
+
+Step 2 time=2.000 ms MBS-free=0.850
+SBS0 mode=ACTIVE localQ=0 mbsQ=0 totalQ=0/50 arrivals=3 servedBySbs=0 servedByMbs=3 throughput=28.800 Mbps overflowDrop=0 delayDrop=0 selfFrac=0.000 mbsFrac=0.000 power=11.70 W meanDelay=1.000 ms reward=-0.003 switch=1
+  state=[0.038, 0.000, 0.550, 0.000, 0.000, 0.800, 0.850]
+SBS1 mode=ACTIVE localQ=0 mbsQ=0 totalQ=0/50 arrivals=2 servedBySbs=2 servedByMbs=0 throughput=19.200 Mbps overflowDrop=0 delayDrop=0 selfFrac=1.000 mbsFrac=0.000 power=13.90 W meanDelay=1.000 ms reward=0.097 switch=0
+  state=[0.031, 0.000, 0.800, 0.000, 0.000, 0.000, 0.850]
+  mask SBS0 [ACTIVE, SM1, SM2, SM3] = [0, 0, 0, 1]   (1=feasible, 0=blocked)
+
+Step 3 time=3.000 ms MBS-free=0.950
+SBS0 mode=ACTIVE localQ=0 mbsQ=0 totalQ=0/50 arrivals=1 servedBySbs=0 servedByMbs=1 throughput=9.600 Mbps overflowDrop=0 delayDrop=0 selfFrac=0.000 mbsFrac=0.000 power=11.70 W meanDelay=1.000 ms reward=0.097 switch=0
+  state=[0.041, 0.000, 0.550, 0.000, 0.000, 0.600, 0.950]
+SBS1 mode=ACTIVE localQ=0 mbsQ=0 totalQ=0/50 arrivals=4 servedBySbs=4 servedByMbs=0 throughput=38.400 Mbps overflowDrop=0 delayDrop=0 selfFrac=1.000 mbsFrac=0.000 power=16.10 W meanDelay=1.000 ms reward=0.097 switch=0
+  state=[0.055, 0.000, 0.800, 0.000, 0.000, 0.000, 0.950]
+  mask SBS0 [ACTIVE, SM1, SM2, SM3] = [0, 0, 0, 1]   (1=feasible, 0=blocked)
+
+>>> MASK TEST: request SBS0 -> SM1 while transitioning to SM3 (must be blocked)
+
+Step 4 time=4.000 ms MBS-free=0.950
+SBS0 mode=ACTIVE localQ=0 mbsQ=0 totalQ=0/50 arrivals=1 servedBySbs=0 servedByMbs=1 throughput=9.600 Mbps overflowDrop=0 delayDrop=0 selfFrac=0.000 mbsFrac=0.000 power=11.70 W meanDelay=1.000 ms reward=0.097 switch=0
+  state=[0.043, 0.000, 0.550, 0.000, 0.000, 0.400, 0.950]
+SBS1 mode=ACTIVE localQ=0 mbsQ=0 totalQ=0/50 arrivals=1 servedBySbs=1 servedByMbs=0 throughput=9.600 Mbps overflowDrop=0 delayDrop=0 selfFrac=1.000 mbsFrac=0.000 power=12.80 W meanDelay=1.000 ms reward=0.097 switch=0
+  state=[0.056, 0.000, 0.800, 0.000, 0.000, 0.000, 0.950]
+  mask SBS0 [ACTIVE, SM1, SM2, SM3] = [0, 0, 0, 1]   (1=feasible, 0=blocked)
+
+Step 5 time=5.000 ms MBS-free=0.850
+SBS0 mode=ACTIVE localQ=0 mbsQ=0 totalQ=0/50 arrivals=3 servedBySbs=0 servedByMbs=3 throughput=28.800 Mbps overflowDrop=0 delayDrop=0 selfFrac=0.000 mbsFrac=0.000 power=11.70 W meanDelay=1.000 ms reward=0.097 switch=0
+  state=[0.059, 0.000, 0.550, 0.000, 0.000, 0.200, 0.850]
+SBS1 mode=ACTIVE localQ=0 mbsQ=0 totalQ=0/50 arrivals=2 servedBySbs=2 servedByMbs=0 throughput=19.200 Mbps overflowDrop=0 delayDrop=0 selfFrac=1.000 mbsFrac=0.000 power=13.90 W meanDelay=1.000 ms reward=0.097 switch=0
+  state=[0.064, 0.000, 0.800, 0.000, 0.000, 0.000, 0.850]
+  mask SBS0 [ACTIVE, SM1, SM2, SM3] = [0, 0, 0, 1]   (1=feasible, 0=blocked)
+
+Step 6 time=6.000 ms MBS-free=0.800
+SBS0 mode=SM3 localQ=0 mbsQ=0 totalQ=0/50 arrivals=4 servedBySbs=0 servedByMbs=4 throughput=38.400 Mbps overflowDrop=0 delayDrop=0 selfFrac=0.000 mbsFrac=0.000 power=11.70 W meanDelay=1.000 ms reward=0.275 switch=0
+  state=[0.080, 0.000, 0.550, 1.000, 1.000, 0.000, 0.800]
+SBS1 mode=ACTIVE localQ=0 mbsQ=0 totalQ=0/50 arrivals=5 servedBySbs=5 servedByMbs=0 throughput=48.000 Mbps overflowDrop=0 delayDrop=0 selfFrac=1.000 mbsFrac=0.000 power=17.20 W meanDelay=1.000 ms reward=0.097 switch=0
+  state=[0.091, 0.000, 0.800, 0.000, 0.000, 0.000, 0.800]
+  mask SBS0 [ACTIVE, SM1, SM2, SM3] = [0, 0, 0, 1]   (1=feasible, 0=blocked)
+
+>>> SBS0 should now be steadily in SM3.
+SM3 minimum dwell = 10 ms. During dwell, ACTIVE/SM1/SM2
+must be blocked and only SM3 should be feasible.
+
+Step 7 time=7.000 ms MBS-free=1.000
+SBS0 mode=SM3 localQ=0 mbsQ=0 totalQ=0/50 arrivals=0 servedBySbs=0 servedByMbs=0 throughput=0.000 Mbps overflowDrop=0 delayDrop=0 selfFrac=0.000 mbsFrac=1.000 power=1.10 W meanDelay=0.000 ms reward=0.350 switch=0
+  state=[0.072, 0.000, 0.550, 1.000, 0.900, 0.000, 1.000]
+SBS1 mode=ACTIVE localQ=0 mbsQ=0 totalQ=0/50 arrivals=2 servedBySbs=2 servedByMbs=0 throughput=19.200 Mbps overflowDrop=0 delayDrop=0 selfFrac=1.000 mbsFrac=0.000 power=13.90 W meanDelay=1.000 ms reward=0.097 switch=0
+  state=[0.095, 0.000, 0.800, 0.000, 0.000, 0.000, 1.000]
+  mask SBS0 [ACTIVE, SM1, SM2, SM3] = [0, 0, 0, 1]   (1=feasible, 0=blocked)
+
+Step 8 time=8.000 ms MBS-free=0.900
+SBS0 mode=SM3 localQ=0 mbsQ=0 totalQ=0/50 arrivals=2 servedBySbs=0 servedByMbs=2 throughput=19.200 Mbps overflowDrop=0 delayDrop=0 selfFrac=0.000 mbsFrac=1.000 power=1.10 W meanDelay=1.000 ms reward=0.447 switch=0
+  state=[0.078, 0.000, 0.550, 1.000, 0.800, 0.000, 0.900]
+SBS1 mode=ACTIVE localQ=0 mbsQ=0 totalQ=0/50 arrivals=2 servedBySbs=2 servedByMbs=0 throughput=19.200 Mbps overflowDrop=0 delayDrop=0 selfFrac=1.000 mbsFrac=0.000 power=13.90 W meanDelay=1.000 ms reward=0.097 switch=0
+  state=[0.099, 0.000, 0.800, 0.000, 0.000, 0.000, 0.900]
+  mask SBS0 [ACTIVE, SM1, SM2, SM3] = [0, 0, 0, 1]   (1=feasible, 0=blocked)
+
+>>> MASK TEST: request SBS0 -> ACTIVE before SM3 minimum dwell completes (must be blocked)
+
+Step 9 time=9.000 ms MBS-free=0.950
+SBS0 mode=SM3 localQ=0 mbsQ=0 totalQ=0/50 arrivals=1 servedBySbs=0 servedByMbs=1 throughput=9.600 Mbps overflowDrop=0 delayDrop=0 selfFrac=0.000 mbsFrac=1.000 power=1.10 W meanDelay=1.000 ms reward=0.447 switch=0
+  state=[0.077, 0.000, 0.550, 1.000, 0.700, 0.000, 0.950]
+SBS1 mode=ACTIVE localQ=0 mbsQ=0 totalQ=0/50 arrivals=2 servedBySbs=2 servedByMbs=0 throughput=19.200 Mbps overflowDrop=0 delayDrop=0 selfFrac=1.000 mbsFrac=0.000 power=13.90 W meanDelay=1.000 ms reward=0.097 switch=0
+  state=[0.102, 0.000, 0.800, 0.000, 0.000, 0.000, 0.950]
+  mask SBS0 [ACTIVE, SM1, SM2, SM3] = [0, 0, 0, 1]   (1=feasible, 0=blocked)
+
+Step 10 time=10.000 ms MBS-free=0.950
+SBS0 mode=SM3 localQ=0 mbsQ=0 totalQ=0/50 arrivals=1 servedBySbs=0 servedByMbs=1 throughput=9.600 Mbps overflowDrop=0 delayDrop=0 selfFrac=0.000 mbsFrac=1.000 power=1.10 W meanDelay=1.000 ms reward=0.447 switch=0
+  state=[0.076, 0.000, 0.550, 1.000, 0.600, 0.000, 0.950]
+SBS1 mode=ACTIVE localQ=0 mbsQ=0 totalQ=0/50 arrivals=2 servedBySbs=2 servedByMbs=0 throughput=19.200 Mbps overflowDrop=0 delayDrop=0 selfFrac=1.000 mbsFrac=0.000 power=13.90 W meanDelay=1.000 ms reward=0.097 switch=0
+  state=[0.105, 0.000, 0.800, 0.000, 0.000, 0.000, 0.950]
+  mask SBS0 [ACTIVE, SM1, SM2, SM3] = [0, 0, 0, 1]   (1=feasible, 0=blocked)
+
+Step 11 time=11.000 ms MBS-free=0.950
+SBS0 mode=SM3 localQ=0 mbsQ=0 totalQ=0/50 arrivals=1 servedBySbs=0 servedByMbs=1 throughput=9.600 Mbps overflowDrop=0 delayDrop=0 selfFrac=0.000 mbsFrac=1.000 power=1.10 W meanDelay=1.000 ms reward=0.447 switch=0
+  state=[0.075, 0.000, 0.550, 1.000, 0.500, 0.000, 0.950]
+SBS1 mode=ACTIVE localQ=0 mbsQ=0 totalQ=0/50 arrivals=3 servedBySbs=3 servedByMbs=0 throughput=28.800 Mbps overflowDrop=0 delayDrop=0 selfFrac=1.000 mbsFrac=0.000 power=15.00 W meanDelay=1.000 ms reward=0.097 switch=0
+  state=[0.115, 0.000, 0.800, 0.000, 0.000, 0.000, 0.950]
+  mask SBS0 [ACTIVE, SM1, SM2, SM3] = [0, 0, 0, 1]   (1=feasible, 0=blocked)
+
+Step 12 time=12.000 ms MBS-free=0.950
+SBS0 mode=SM3 localQ=0 mbsQ=0 totalQ=0/50 arrivals=1 servedBySbs=0 servedByMbs=1 throughput=9.600 Mbps overflowDrop=0 delayDrop=0 selfFrac=0.000 mbsFrac=1.000 power=1.10 W meanDelay=1.000 ms reward=0.447 switch=0
+  state=[0.074, 0.000, 0.550, 1.000, 0.400, 0.000, 0.950]
+SBS1 mode=ACTIVE localQ=0 mbsQ=0 totalQ=0/50 arrivals=1 servedBySbs=1 servedByMbs=0 throughput=9.600 Mbps overflowDrop=0 delayDrop=0 selfFrac=1.000 mbsFrac=0.000 power=12.80 W meanDelay=1.000 ms reward=0.097 switch=0
+  state=[0.110, 0.000, 0.800, 0.000, 0.000, 0.000, 0.950]
+  mask SBS0 [ACTIVE, SM1, SM2, SM3] = [0, 0, 0, 1]   (1=feasible, 0=blocked)
+
+Step 13 time=13.000 ms MBS-free=0.900
+SBS0 mode=SM3 localQ=0 mbsQ=0 totalQ=0/50 arrivals=2 servedBySbs=0 servedByMbs=2 throughput=19.200 Mbps overflowDrop=0 delayDrop=0 selfFrac=0.000 mbsFrac=1.000 power=1.10 W meanDelay=1.000 ms reward=0.447 switch=0
+  state=[0.080, 0.000, 0.550, 1.000, 0.300, 0.000, 0.900]
+SBS1 mode=ACTIVE localQ=0 mbsQ=0 totalQ=0/50 arrivals=3 servedBySbs=3 servedByMbs=0 throughput=28.800 Mbps overflowDrop=0 delayDrop=0 selfFrac=1.000 mbsFrac=0.000 power=15.00 W meanDelay=1.000 ms reward=0.097 switch=0
+  state=[0.119, 0.000, 0.800, 0.000, 0.000, 0.000, 0.900]
+  mask SBS0 [ACTIVE, SM1, SM2, SM3] = [0, 0, 0, 1]   (1=feasible, 0=blocked)
+
+Step 14 time=14.000 ms MBS-free=0.900
+SBS0 mode=SM3 localQ=0 mbsQ=0 totalQ=0/50 arrivals=2 servedBySbs=0 servedByMbs=2 throughput=19.200 Mbps overflowDrop=0 delayDrop=0 selfFrac=0.000 mbsFrac=1.000 power=1.10 W meanDelay=1.000 ms reward=0.447 switch=0
+  state=[0.085, 0.000, 0.550, 1.000, 0.200, 0.000, 0.900]
+SBS1 mode=ACTIVE localQ=0 mbsQ=0 totalQ=0/50 arrivals=2 servedBySbs=2 servedByMbs=0 throughput=19.200 Mbps overflowDrop=0 delayDrop=0 selfFrac=1.000 mbsFrac=0.000 power=13.90 W meanDelay=1.000 ms reward=0.097 switch=0
+  state=[0.120, 0.000, 0.800, 0.000, 0.000, 0.000, 0.900]
+  mask SBS0 [ACTIVE, SM1, SM2, SM3] = [0, 0, 0, 1]   (1=feasible, 0=blocked)
+
+Step 15 time=15.000 ms MBS-free=0.900
+SBS0 mode=SM3 localQ=0 mbsQ=0 totalQ=0/50 arrivals=2 servedBySbs=0 servedByMbs=2 throughput=19.200 Mbps overflowDrop=0 delayDrop=0 selfFrac=0.000 mbsFrac=1.000 power=1.10 W meanDelay=1.000 ms reward=0.447 switch=0
+  state=[0.090, 0.000, 0.550, 1.000, 0.100, 0.000, 0.900]
+SBS1 mode=ACTIVE localQ=0 mbsQ=0 totalQ=0/50 arrivals=3 servedBySbs=3 servedByMbs=0 throughput=28.800 Mbps overflowDrop=0 delayDrop=0 selfFrac=1.000 mbsFrac=0.000 power=15.00 W meanDelay=1.000 ms reward=0.097 switch=0
+  state=[0.128, 0.000, 0.800, 0.000, 0.000, 0.000, 0.900]
+  mask SBS0 [ACTIVE, SM1, SM2, SM3] = [0, 0, 0, 1]   (1=feasible, 0=blocked)
+
+Step 16 time=16.000 ms MBS-free=0.800
+SBS0 mode=SM3 localQ=0 mbsQ=0 totalQ=0/50 arrivals=4 servedBySbs=0 servedByMbs=4 throughput=38.400 Mbps overflowDrop=0 delayDrop=0 selfFrac=0.000 mbsFrac=1.000 power=1.10 W meanDelay=1.000 ms reward=0.447 switch=0
+  state=[0.108, 0.000, 0.550, 1.000, 0.000, 0.000, 0.800]
+SBS1 mode=ACTIVE localQ=0 mbsQ=0 totalQ=0/50 arrivals=3 servedBySbs=3 servedByMbs=0 throughput=28.800 Mbps overflowDrop=0 delayDrop=0 selfFrac=1.000 mbsFrac=0.000 power=15.00 W meanDelay=1.000 ms reward=0.097 switch=0
+  state=[0.136, 0.000, 0.800, 0.000, 0.000, 0.000, 0.800]
+  mask SBS0 [ACTIVE, SM1, SM2, SM3] = [1, 0, 0, 1]   (1=feasible, 0=blocked)
+
+>>> Dwell should now be complete.
+Direct SM3 -> SM1 must still be blocked because a sleeping SBS
+must return to ACTIVE before entering another sleep mode.
+  mask SBS0 [ACTIVE, SM1, SM2, SM3] = [1, 0, 0, 1]   (1=feasible, 0=blocked)
+
+Step 17 time=17.000 ms MBS-free=0.900
+SBS0 mode=SM3 localQ=0 mbsQ=0 totalQ=0/50 arrivals=2 servedBySbs=0 servedByMbs=2 throughput=19.200 Mbps overflowDrop=0 delayDrop=0 selfFrac=0.000 mbsFrac=1.000 power=1.10 W meanDelay=1.000 ms reward=0.447 switch=0
+  state=[0.110, 0.000, 0.550, 1.000, 0.000, 0.000, 0.900]
+SBS1 mode=ACTIVE localQ=0 mbsQ=0 totalQ=0/50 arrivals=3 servedBySbs=3 servedByMbs=0 throughput=28.800 Mbps overflowDrop=0 delayDrop=0 selfFrac=1.000 mbsFrac=0.000 power=15.00 W meanDelay=1.000 ms reward=0.097 switch=0
+  state=[0.142, 0.000, 0.800, 0.000, 0.000, 0.000, 0.900]
+  mask SBS0 [ACTIVE, SM1, SM2, SM3] = [1, 0, 0, 1]   (1=feasible, 0=blocked)
+
+>>> Now request SBS0 -> ACTIVE.
+SM3 wake-up time = 5 ms, so waking should also span five
+1-ms steps with no SBS self-service during transition.
+
+Step 18 time=18.000 ms MBS-free=0.950
+SBS0 mode=SM3 localQ=0 mbsQ=0 totalQ=0/50 arrivals=1 servedBySbs=0 servedByMbs=1 throughput=9.600 Mbps overflowDrop=0 delayDrop=0 selfFrac=0.000 mbsFrac=0.000 power=11.70 W meanDelay=1.000 ms reward=0.175 switch=1
+  state=[0.106, 0.000, 0.550, 1.000, 0.000, 0.800, 0.950]
+SBS1 mode=ACTIVE localQ=0 mbsQ=0 totalQ=0/50 arrivals=2 servedBySbs=2 servedByMbs=0 throughput=19.200 Mbps overflowDrop=0 delayDrop=0 selfFrac=1.000 mbsFrac=0.000 power=13.90 W meanDelay=1.000 ms reward=0.097 switch=0
+  state=[0.141, 0.000, 0.800, 0.000, 0.000, 0.000, 0.950]
+  mask SBS0 [ACTIVE, SM1, SM2, SM3] = [1, 0, 0, 0]   (1=feasible, 0=blocked)
+
+Step 19 time=19.000 ms MBS-free=0.900
+SBS0 mode=SM3 localQ=0 mbsQ=0 totalQ=0/50 arrivals=2 servedBySbs=0 servedByMbs=2 throughput=19.200 Mbps overflowDrop=0 delayDrop=0 selfFrac=0.000 mbsFrac=0.000 power=11.70 W meanDelay=1.000 ms reward=0.275 switch=0
+  state=[0.109, 0.000, 0.550, 1.000, 0.000, 0.600, 0.900]
+SBS1 mode=ACTIVE localQ=0 mbsQ=0 totalQ=0/50 arrivals=2 servedBySbs=2 servedByMbs=0 throughput=19.200 Mbps overflowDrop=0 delayDrop=0 selfFrac=1.000 mbsFrac=0.000 power=13.90 W meanDelay=1.000 ms reward=0.097 switch=0
+  state=[0.140, 0.000, 0.800, 0.000, 0.000, 0.000, 0.900]
+  mask SBS0 [ACTIVE, SM1, SM2, SM3] = [1, 0, 0, 0]   (1=feasible, 0=blocked)
+
+Step 20 time=20.000 ms MBS-free=0.750
+SBS0 mode=SM3 localQ=0 mbsQ=0 totalQ=0/50 arrivals=5 servedBySbs=0 servedByMbs=5 throughput=48.000 Mbps overflowDrop=0 delayDrop=0 selfFrac=0.000 mbsFrac=0.000 power=11.70 W meanDelay=1.000 ms reward=0.275 switch=0
+  state=[0.131, 0.000, 0.550, 1.000, 0.000, 0.400, 0.750]
+SBS1 mode=ACTIVE localQ=0 mbsQ=0 totalQ=0/50 arrivals=2 servedBySbs=2 servedByMbs=0 throughput=19.200 Mbps overflowDrop=0 delayDrop=0 selfFrac=1.000 mbsFrac=0.000 power=13.90 W meanDelay=1.000 ms reward=0.097 switch=0
+  state=[0.140, 0.000, 0.800, 0.000, 0.000, 0.000, 0.750]
+  mask SBS0 [ACTIVE, SM1, SM2, SM3] = [1, 0, 0, 0]   (1=feasible, 0=blocked)
+
+Step 21 time=21.000 ms MBS-free=0.900
+SBS0 mode=SM3 localQ=0 mbsQ=0 totalQ=0/50 arrivals=2 servedBySbs=0 servedByMbs=2 throughput=19.200 Mbps overflowDrop=0 delayDrop=0 selfFrac=0.000 mbsFrac=0.000 power=11.70 W meanDelay=1.000 ms reward=0.275 switch=0
+  state=[0.131, 0.000, 0.550, 1.000, 0.000, 0.200, 0.900]
+SBS1 mode=ACTIVE localQ=0 mbsQ=0 totalQ=0/50 arrivals=2 servedBySbs=2 servedByMbs=0 throughput=19.200 Mbps overflowDrop=0 delayDrop=0 selfFrac=1.000 mbsFrac=0.000 power=13.90 W meanDelay=1.000 ms reward=0.097 switch=0
+  state=[0.139, 0.000, 0.800, 0.000, 0.000, 0.000, 0.900]
+  mask SBS0 [ACTIVE, SM1, SM2, SM3] = [1, 0, 0, 0]   (1=feasible, 0=blocked)
+
+Step 22 time=22.000 ms MBS-free=0.900
+SBS0 mode=ACTIVE localQ=0 mbsQ=0 totalQ=0/50 arrivals=2 servedBySbs=0 servedByMbs=2 throughput=19.200 Mbps overflowDrop=0 delayDrop=0 selfFrac=0.000 mbsFrac=0.000 power=11.70 W meanDelay=1.000 ms reward=0.097 switch=0
+  state=[0.132, 0.000, 0.550, 0.000, 0.000, 0.000, 0.900]
+SBS1 mode=ACTIVE localQ=0 mbsQ=0 totalQ=0/50 arrivals=1 servedBySbs=1 servedByMbs=0 throughput=9.600 Mbps overflowDrop=0 delayDrop=0 selfFrac=1.000 mbsFrac=0.000 power=12.80 W meanDelay=1.000 ms reward=0.097 switch=0
+  state=[0.132, 0.000, 0.550, 0.000, 0.000, 0.000, 0.900]
+  mask SBS0 [ACTIVE, SM1, SM2, SM3] = [1, 1, 1, 1]   (1=feasible, 0=blocked)
+
+>>> SBS0 should now be ACTIVE again.
+  mask SBS0 [ACTIVE, SM1, SM2, SM3] = [1, 1, 1, 1]   (1=feasible, 0=blocked)
+
+========================================
+TEST D: STICKY MBS OFFLOADING
+========================================
+
+Step 1 time=1.000 ms MBS-free=1.000
+SBS0 mode=ACTIVE localQ=33 mbsQ=0 totalQ=33/1000 arrivals=34 servedBySbs=1 servedByMbs=0 throughput=9.600 Mbps overflowDrop=0 delayDrop=0 selfFrac=1.000 mbsFrac=0.000 power=22.70 W meanDelay=1.000 ms reward=0.003 switch=0
+  state=[0.227, 0.033, 0.550, 0.000, 0.000, 0.000, 1.000]
+SBS1 mode=ACTIVE localQ=31 mbsQ=0 totalQ=31/1000 arrivals=32 servedBySbs=1 servedByMbs=0 throughput=9.600 Mbps overflowDrop=0 delayDrop=0 selfFrac=1.000 mbsFrac=0.000 power=22.70 W meanDelay=1.000 ms reward=0.003 switch=0
+  state=[0.213, 0.031, 0.550, 0.000, 0.000, 0.000, 1.000]
+
+Step 2 time=2.000 ms MBS-free=0.000
+SBS0 mode=SM2 localQ=0 mbsQ=56 totalQ=56/1000 arrivals=24 servedBySbs=0 servedByMbs=1 throughput=9.600 Mbps overflowDrop=0 delayDrop=0 selfFrac=0.000 mbsFrac=0.500 power=6.83 W meanDelay=2.000 ms reward=0.161 switch=1
+  state=[0.364, 0.056, 0.550, 0.667, 0.500, 0.000, 0.000]
+SBS1 mode=ACTIVE localQ=60 mbsQ=0 totalQ=60/1000 arrivals=30 servedBySbs=1 servedByMbs=0 throughput=9.600 Mbps overflowDrop=0 delayDrop=0 selfFrac=1.000 mbsFrac=0.000 power=22.70 W meanDelay=2.000 ms reward=0.003 switch=0
+  state=[0.392, 0.060, 0.800, 0.000, 0.000, 0.000, 0.000]
+
+Step 3 time=3.000 ms MBS-free=0.000
+SBS0 mode=SM2 localQ=0 mbsQ=86 totalQ=86/1000 arrivals=31 servedBySbs=0 servedByMbs=1 throughput=9.600 Mbps overflowDrop=0 delayDrop=0 selfFrac=0.000 mbsFrac=1.000 power=1.95 W meanDelay=3.000 ms reward=0.339 switch=0
+  state=[0.534, 0.086, 0.550, 0.667, 0.000, 0.000, 0.000]
+SBS1 mode=ACTIVE localQ=92 mbsQ=0 totalQ=92/1000 arrivals=33 servedBySbs=1 servedByMbs=0 throughput=9.600 Mbps overflowDrop=0 delayDrop=0 selfFrac=1.000 mbsFrac=0.000 power=22.70 W meanDelay=3.000 ms reward=0.003 switch=0
+  state=[0.573, 0.092, 0.800, 0.000, 0.000, 0.000, 0.000]
+
+Step 4 time=4.000 ms MBS-free=0.000
+SBS0 mode=ACTIVE localQ=0 mbsQ=118 totalQ=118/1000 arrivals=33 servedBySbs=0 servedByMbs=1 throughput=9.600 Mbps overflowDrop=0 delayDrop=0 selfFrac=0.500 mbsFrac=0.000 power=11.70 W meanDelay=4.000 ms reward=-0.098 switch=1
+  state=[0.701, 0.118, 0.550, 0.000, 0.000, 0.000, 0.000]
+SBS1 mode=ACTIVE localQ=128 mbsQ=0 totalQ=128/1000 arrivals=37 servedBySbs=1 servedByMbs=0 throughput=9.600 Mbps overflowDrop=0 delayDrop=0 selfFrac=1.000 mbsFrac=0.000 power=22.70 W meanDelay=4.000 ms reward=0.002 switch=0
+  state=[0.762, 0.128, 0.550, 0.000, 0.000, 0.000, 0.000]
+
+Step 5 time=5.000 ms MBS-free=0.000
+SBS0 mode=ACTIVE localQ=20 mbsQ=117 totalQ=137/1000 arrivals=21 servedBySbs=1 servedByMbs=1 throughput=19.200 Mbps overflowDrop=0 delayDrop=0 selfFrac=1.000 mbsFrac=0.000 power=22.70 W meanDelay=3.000 ms reward=0.009 switch=0
+  state=[0.771, 0.137, 0.550, 0.000, 0.000, 0.000, 0.000]
+SBS1 mode=ACTIVE localQ=158 mbsQ=0 totalQ=158/1000 arrivals=31 servedBySbs=1 servedByMbs=0 throughput=9.600 Mbps overflowDrop=0 delayDrop=0 selfFrac=1.000 mbsFrac=0.000 power=22.70 W meanDelay=5.000 ms reward=0.002 switch=0
+  state=[0.893, 0.158, 0.550, 0.000, 0.000, 0.000, 0.000]
+
+TEST D PASSED: Full wake-up and sticky offloading verified. 2 wake-sequence checks.
+
+========================================
+TEST E: AUTOMATED QUEUE INVARIANTS
+========================================
+TEST E PASSED: 900 invariant checks across 100 steps.
+
+========================================
+TEST F: PACKET CONSERVATION
+========================================
+TEST F PASSED: 400 packet conservation checks across 200 steps.
+
+========================================
+TEST G: FIFO AND ROUND ROBIN
+========================================
+TEST G PASSED: 156 SBS FIFO records, 70 MBS FIFO records, 69 Round-Robin checks.
+
+=== Verification complete ===
+
