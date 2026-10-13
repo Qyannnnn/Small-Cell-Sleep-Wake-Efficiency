@@ -11,10 +11,15 @@ using namespace ns3;
 int main(int argc,char** argv) {
  uint32_t openGymPort=0;
  std::string diagnosticsPrefix;
- bool diagnosticMcs0=false;
+ bool diagnosticMcs0=false, mbsOffload=false, diagnosticUngatedSleep=false;
+ uint32_t mbsCapacity=100, mbsPacketsPerStep=10;
+ std::string lossVariant="resolved";
+ bool verifyGymSerialization=false;
  uint32_t numSbs=7,numUesPerSbs=2,steps=1000,seed=13; double load=1;
- CommandLine cmd; cmd.AddValue("openGymPort","Optional ns3-gym port (0 uses stdio)",openGymPort); cmd.AddValue("numSbs","SBS count",numSbs); cmd.AddValue("uesPerSbs","UEs per SBS",numUesPerSbs); cmd.AddValue("steps","control steps",steps); cmd.AddValue("seed","seed",seed); cmd.AddValue("load","offered load",load); cmd.AddValue("diagnosticsPrefix","Optional CSV diagnostic prefix (empty disables)",diagnosticsPrefix); cmd.AddValue("diagnosticMcs0","Diagnostic-only MCS-0 control; requires diagnosticsPrefix",diagnosticMcs0); cmd.Parse(argc,argv);
+ CommandLine cmd; cmd.AddValue("verifyGymSerialization","Compare gym containers against pipe values without TCP",verifyGymSerialization); cmd.AddValue("diagnosticUngatedSleep","Diagnostic-only legacy user-plane sleep behavior",diagnosticUngatedSleep); cmd.AddValue("mbsOffload","Experimental dual-interface MBS NR fallback",mbsOffload); cmd.AddValue("mbsCapacity","MBS admitted outstanding packet limit",mbsCapacity); cmd.AddValue("mbsPacketsPerStep","MBS application send budget per 1 ms",mbsPacketsPerStep); cmd.AddValue("lossVariant","resolved or cp2 loss denominator",lossVariant); cmd.AddValue("openGymPort","Optional ns3-gym port (0 uses stdio)",openGymPort); cmd.AddValue("numSbs","SBS count",numSbs); cmd.AddValue("uesPerSbs","UEs per SBS",numUesPerSbs); cmd.AddValue("steps","control steps",steps); cmd.AddValue("seed","seed",seed); cmd.AddValue("load","offered load",load); cmd.AddValue("diagnosticsPrefix","Optional CSV diagnostic prefix (empty disables)",diagnosticsPrefix); cmd.AddValue("diagnosticMcs0","Diagnostic-only MCS-0 control; requires diagnosticsPrefix",diagnosticMcs0); cmd.Parse(argc,argv);
  NS_ABORT_MSG_IF(numSbs==0||numSbs>7||numUesPerSbs==0||steps==0||load<=0,"invalid configuration");
+ NS_ABORT_MSG_IF(diagnosticUngatedSleep&&diagnosticsPrefix.empty(),"Ungated sleep control requires diagnosticsPrefix");
+ NS_ABORT_MSG_IF(mbsOffload && (!mbsCapacity||!mbsPacketsPerStep),"MBS capacity and budget must be positive");
  NS_ABORT_MSG_IF(diagnosticMcs0&&diagnosticsPrefix.empty(),"MCS-0 control requires diagnosticsPrefix");
  RngSeedManager::SetSeed(seed); RngSeedManager::SetRun(1);
  const uint32_t numMbs=1,numUes=numSbs*numUesPerSbs;
@@ -160,6 +165,10 @@ int main(int argc,char** argv) {
         ccBwpCreator.CreateOperationBandContiguousCc(bandConf);
 
     nrHelper->InitializeOperationBand(&band);
+    CcBwpCreator::SimpleOperationBandConf mbsConf(3.6e9, bandwidth, numCcPerBand, BandwidthPartInfo::UMi_StreetCanyon);
+    OperationBandInfo mbsBand = ccBwpCreator.CreateOperationBandContiguousCc(mbsConf);
+    if(mbsOffload) nrHelper->InitializeOperationBand(&mbsBand);
+    auto mbsBwps = CcBwpCreator::GetAllBwps({mbsBand});
 
     BandwidthPartInfoPtrVector allBwps =
         CcBwpCreator::GetAllBwps({band});
@@ -173,8 +182,11 @@ int main(int argc,char** argv) {
 
     // gNB index 0 is the MBS.
     // gNB indices 1-7 are the SBSs.
-    NetDeviceContainer gnbNetDev =
-        nrHelper->InstallGnbDevice(allGnbNodes, allBwps);
+    NetDeviceContainer gnbNetDev;
+    if(mbsOffload) {
+        gnbNetDev.Add(nrHelper->InstallGnbDevice(mbsNodes, mbsBwps));
+        gnbNetDev.Add(nrHelper->InstallGnbDevice(sbsNodes, allBwps));
+    } else gnbNetDev = nrHelper->InstallGnbDevice(allGnbNodes, allBwps);
 
     std::ofstream schedulerSettings;
     if(!diagnosticsPrefix.empty()) {
@@ -190,6 +202,9 @@ int main(int argc,char** argv) {
     }
     NetDeviceContainer ueNetDev =
         nrHelper->InstallUeDevice(ueNodes, allBwps);
+
+    NetDeviceContainer mbsUeNetDev;
+    if(mbsOffload) mbsUeNetDev = nrHelper->InstallUeDevice(ueNodes, mbsBwps);
 
     for (uint32_t i = 0; i < gnbNetDev.GetN(); ++i)
     {
@@ -214,6 +229,8 @@ int main(int argc,char** argv) {
         DynamicCast<NrUeNetDevice>(
             ueNetDev.Get(i))->UpdateConfig();
     }
+
+    for(uint32_t i=0;i<mbsUeNetDev.GetN();i++) DynamicCast<NrUeNetDevice>(mbsUeNetDev.Get(i))->UpdateConfig();
 
     std::cout << "Installed " << gnbNetDev.GetN()
               << " NR gNB devices and "
@@ -287,6 +304,9 @@ int main(int argc,char** argv) {
     Ipv4InterfaceContainer ueIpIface =
         epcHelper->AssignUeIpv4Address(ueNetDev);
 
+    Ipv4InterfaceContainer mbsUeIps;
+    if(mbsOffload) mbsUeIps = epcHelper->AssignUeIpv4Address(mbsUeNetDev);
+
     for (uint32_t i = 0; i < ueNodes.GetN(); ++i)
     {
         Ptr<Ipv4StaticRouting> ueStaticRouting =
@@ -327,10 +347,20 @@ int main(int argc,char** argv) {
 
     // Explicit owner association; strongest-RSRP dynamic reassociation is future work.
     for (uint32_t i=0;i<numUes;i++) nrHelper->AttachToEnb(ueNetDev.Get(i),gnbNetDev.Get(i/numUesPerSbs+1));
+    if(mbsOffload) for(uint32_t i=0;i<numUes;i++) nrHelper->AttachToEnb(mbsUeNetDev.Get(i),gnbNetDev.Get(0));
     fyp::NrTrainingController controller(numSbs,numUesPerSbs,steps,load);
     if(openGymPort)controller.ConfigureGym(openGymPort);
     if(!diagnosticsPrefix.empty())controller.ConfigureDiagnostics(diagnosticsPrefix);
-    controller.Setup(remoteHost,ueNodes,ueIpIface,gnbNetDev);
+    controller.SetVerifyGymSerialization(verifyGymSerialization);
+    controller.SetDiagnosticUngatedSleep(diagnosticUngatedSleep);
+    controller.ConfigureService(mbsOffload,mbsCapacity,mbsPacketsPerStep,lossVariant);
+    controller.Setup(remoteHost,ueNodes,ueIpIface,gnbNetDev,mbsUeIps);
+    if(mbsOffload) for(uint32_t i=0;i<numUes;i++) {
+        auto uePhy=nrHelper->GetUePhy(mbsUeNetDev.Get(i),0);
+        uePhy->TraceConnectWithoutContext("DlDataSinr",MakeBoundCallback(+[](fyp::NrTrainingController* c,uint32_t u,uint16_t cell,uint16_t rnti,double sinr,uint16_t bwp,uint8_t stream){c->MbsSinr(u,cell,rnti,sinr,bwp,stream);},&controller,i));
+        if(controller.HasDiagnostics()) for(uint8_t stream=0;stream<uePhy->GetNumberOfStreams();stream++) uePhy->GetSpectrumPhy(stream)->TraceConnectWithoutContext("RxPacketTraceUe",MakeBoundCallback(+[](fyp::NrTrainingController* c,uint32_t u,RxPacketTraceParams p){c->Tb(u,p);},&controller,i));
+    }
+    if(mbsOffload) nrHelper->GetGnbPhy(gnbNetDev.Get(0),0)->GetSpectrumPhy(0)->TraceConnectWithoutContext("TxPacketBurstTrace",MakeBoundCallback(+[](fyp::NrTrainingController* c,Ptr<const PacketBurst> burst,Time duration){c->MbsRadio(burst,duration);},&controller));
     for(uint32_t i=0;i<numUes;i++) nrHelper->GetUePhy(ueNetDev.Get(i),0)->TraceConnectWithoutContext("DlDataSinr",MakeBoundCallback(+[](fyp::NrTrainingController* c,uint32_t u,uint16_t cell,uint16_t rnti,double sinr,uint16_t bwp,uint8_t stream){ c->Sinr(u,cell,rnti,sinr,bwp,stream); },&controller,i));
     if(controller.HasDiagnostics())for(uint32_t i=0;i<numUes;i++) {
         auto uePhy=nrHelper->GetUePhy(ueNetDev.Get(i),0);
@@ -358,11 +388,14 @@ int main(int argc,char** argv) {
     if(controller.HasDiagnostics()) {
         std::ofstream mapping(diagnosticsPrefix+"-ue-mapping.csv");
         if(!mapping)throw std::runtime_error("Cannot open UE diagnostic mapping");
-        mapping<<"ue,sbs,ip,expected_cell_id,actual_cell_id,rrc_cell_id,rnti,rrc_state\n";
+        mapping<<"ue,sbs,ip,expected_cell_id,actual_cell_id,rrc_cell_id,rnti,rrc_state,mbs_ip,mbs_rrc_cell_id\n";
         for(uint32_t i=0;i<numUes;i++) {
             auto ue=DynamicCast<NrUeNetDevice>(ueNetDev.Get(i));
             auto rrc=ue->GetRrc();
-            mapping<<i<<','<<i/numUesPerSbs<<','<<ueIpIface.GetAddress(i)<<','<<DynamicCast<NrGnbNetDevice>(gnbNetDev.Get(i/numUesPerSbs+1))->GetCellId()<<','<<ue->GetCellId()<<','<<rrc->GetCellId()<<','<<rrc->GetRnti()<<','<<rrc->GetState()<<'\n';
+            mapping<<i<<','<<i/numUesPerSbs<<','<<ueIpIface.GetAddress(i)<<','<<DynamicCast<NrGnbNetDevice>(gnbNetDev.Get(i/numUesPerSbs+1))->GetCellId()<<','<<ue->GetCellId()<<','<<rrc->GetCellId()<<','<<rrc->GetRnti()<<','<<rrc->GetState();
+            if(mbsOffload)mapping<<','<<mbsUeIps.GetAddress(i)<<','<<DynamicCast<NrUeNetDevice>(mbsUeNetDev.Get(i))->GetRrc()->GetCellId();
+            else mapping<<",,";
+            mapping<<'\n';
         }
     }
     Simulator::Destroy(); return 0;

@@ -49,3 +49,20 @@ overnight/**
 !overnight/sleep-service-20261012/summary.csv
 !overnight/sleep-service-20261012/phases.csv
 !overnight/sleep-service-20261012/packet-evidence.json
+
+# Python environment and caches
+.venv/
+__pycache__/
+*.pyc
+
+# Temporary outputs
+*.log
+*.tmp
+
+# Large training outputs and checkpoints
+overnight/
+*.pt
+*.pth
+
+# Keep timestamped research evidence
+!evidence/
