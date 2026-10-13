@@ -2,7 +2,7 @@ import importlib.util,unittest
 from pathlib import Path
 import numpy as np
 import torch
-here=Path(__file__).resolve().parent
+here=Path(__file__).resolve().parent.parent
 s=importlib.util.spec_from_file_location('training',here/'train-ddqn.py'); m=importlib.util.module_from_spec(s);s.loader.exec_module(m)
 class Tests(unittest.TestCase):
  def setUp(self): torch.manual_seed(13);torch.set_num_threads(1)

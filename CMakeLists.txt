@@ -1,10 +1,14 @@
+# Make FYP headers accessible to test programs
+include_directories("${CMAKE_CURRENT_SOURCE_DIR}")
+
 # FYP Gym Bridge - standalone environment verification test
+
 
 build_exec(
     EXECNAME test-asm-env-v2-bridge
     EXECNAME_PREFIX scratch_fyp-gym-bridge_
     SOURCE_FILES
-        "${CMAKE_CURRENT_SOURCE_DIR}/test-asm-env-v2.cc"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test-asm-env-v2.cc"
     LIBRARIES_TO_LINK
         "${ns3-libs}"
         "${ns3-contrib-libs}"
@@ -17,7 +21,7 @@ build_exec(
     EXECNAME test-nr-connectivity
     EXECNAME_PREFIX scratch_fyp-gym-bridge_
     SOURCE_FILES
-        "${CMAKE_CURRENT_SOURCE_DIR}/test-nr-connectivity.cc"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test-nr-connectivity.cc"
     LIBRARIES_TO_LINK
         "${ns3-libs}"
         "${ns3-contrib-libs}"
@@ -32,7 +36,7 @@ build_exec(
     EXECNAME test-nr-multi-cell
     EXECNAME_PREFIX scratch_fyp-gym-bridge_
     SOURCE_FILES
-        "${CMAKE_CURRENT_SOURCE_DIR}/test-nr-multi-cell.cc"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test-nr-multi-cell.cc"
     LIBRARIES_TO_LINK
         "${ns3-libs}"
         "${ns3-contrib-libs}"
@@ -46,7 +50,7 @@ build_exec(
     EXECNAME test-nr-sinr
     EXECNAME_PREFIX scratch_fyp-gym-bridge_
     SOURCE_FILES
-        "${CMAKE_CURRENT_SOURCE_DIR}/test-nr-sinr.cc"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test-nr-sinr.cc"
     LIBRARIES_TO_LINK
         "${ns3-libs}"
         "${ns3-contrib-libs}"
@@ -58,7 +62,7 @@ build_exec(
     EXECNAME test-nr-140ues
     EXECNAME_PREFIX scratch_fyp-gym-bridge_
     SOURCE_FILES
-        "${CMAKE_CURRENT_SOURCE_DIR}/test-nr-140ues.cc"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test-nr-140ues.cc"
     LIBRARIES_TO_LINK
         "${ns3-libs}"
         "${ns3-contrib-libs}"
@@ -73,7 +77,7 @@ build_exec(
     EXECNAME test-nr-asm-integration
     EXECNAME_PREFIX scratch_fyp-gym-bridge_
     SOURCE_FILES
-        "${CMAKE_CURRENT_SOURCE_DIR}/test-nr-asm-integration.cc"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test-nr-asm-integration.cc"
     LIBRARIES_TO_LINK
         "${ns3-libs}"
         "${ns3-contrib-libs}"
@@ -88,7 +92,7 @@ build_exec(
     EXECNAME test-nr-radio-control
     EXECNAME_PREFIX scratch_fyp-gym-bridge_
     SOURCE_FILES
-        "${CMAKE_CURRENT_SOURCE_DIR}/test-nr-radio-control.cc"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test-nr-radio-control.cc"
     LIBRARIES_TO_LINK
         "${ns3-libs}"
         "${ns3-contrib-libs}"
@@ -101,7 +105,7 @@ build_exec(
 build_exec(
  EXECNAME test-gym-bridge
  EXECNAME_PREFIX scratch_fyp-gym-bridge_
- SOURCE_FILES "${CMAKE_CURRENT_SOURCE_DIR}/test-gym-bridge.cc" "${CMAKE_CURRENT_SOURCE_DIR}/asm-gym-env.cc"
+ SOURCE_FILES "${CMAKE_CURRENT_SOURCE_DIR}/tests/test-gym-bridge.cc" "${CMAKE_CURRENT_SOURCE_DIR}/asm-gym-env.cc"
  LIBRARIES_TO_LINK "${ns3-libs}" "${ns3-contrib-libs}"
  EXECUTABLE_DIRECTORY_PATH "${CMAKE_OUTPUT_DIRECTORY}/scratch/fyp-gym-bridge/"
 )
@@ -117,6 +121,6 @@ build_exec(EXECNAME fyp-nr-train EXECNAME_PREFIX scratch_fyp-gym-bridge_
  EXECUTABLE_DIRECTORY_PATH "${CMAKE_OUTPUT_DIRECTORY}/scratch/fyp-gym-bridge/")
 
 build_exec(EXECNAME test-methodology-environment EXECNAME_PREFIX scratch_fyp-gym-bridge_
- SOURCE_FILES "${CMAKE_CURRENT_SOURCE_DIR}/test-methodology-environment.cc"
+ SOURCE_FILES "${CMAKE_CURRENT_SOURCE_DIR}/tests/test-methodology-environment.cc"
  LIBRARIES_TO_LINK "${ns3-libs}" "${ns3-contrib-libs}"
  EXECUTABLE_DIRECTORY_PATH "${CMAKE_OUTPUT_DIRECTORY}/scratch/fyp-gym-bridge/")

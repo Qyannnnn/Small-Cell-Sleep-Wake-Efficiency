@@ -14,7 +14,7 @@ from pathlib import Path
 # Load DDQN agent from ddqn-agent.py
 # ============================================================
 
-ddqn_path = Path(__file__).with_name("ddqn-agent.py")
+ddqn_path = Path(__file__).resolve().parent.parent / "ddqn-agent.py"
 
 spec = importlib.util.spec_from_file_location(
     "ddqn_agent",
