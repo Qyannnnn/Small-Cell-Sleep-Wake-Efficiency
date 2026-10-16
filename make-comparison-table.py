@@ -26,6 +26,9 @@ byseed = list(csv.DictReader(open(F / 'csv/evaluation_by_seed.csv')))
 milan = {(r['method'], r['day']): r for r in csv.DictReader(open(F / 'csv/milan_summary.csv'))}
 conv = {r['method']: r for r in csv.DictReader(open(F / 'csv/convergence.csv'))}
 days = sorted({d for _, d in milan})
+METHODS = [x for x in METHODS if any(k[0] == x[0] for k in summ)]  # only the methods this run has
+NSEED = max((int(float(r['seeds'])) for (mt, _), r in summ.items() if mt != 'always-active' and r.get('seeds')), default=3)
+DAYS_TXT = ', '.join(days) if len(days) <= 3 else f'{days[0]} to {days[-1]}'
 
 
 def m(method, load, key, scale=1.0):
@@ -126,10 +129,10 @@ def table(ax, cols, title, note):
 
 
 fig, (a1, a2) = plt.subplots(2, 1, figsize=(17, 13), gridspec_kw=dict(height_ratios=[1, 1]))
-table(a1, COLS, 'A. Synthetic traffic: mean over test loads 0.1, 0.3, 0.5, 1.0 (mean of 3 training seeds)',
+table(a1, COLS, f'A. Synthetic traffic: mean over test loads 0.1, 0.3, 0.5, 1.0 (mean of {NSEED} training seeds)',
       'Blue = best learning method in the column.  Drop cells: ✓ meets the CP2 QoS limit (≤ 5%), ✗ exceeds it.  '
       'Loads 1.5-2.0 overload every method incl. always ACTIVE (15-37% drop), see 17b.')
-table(a2, MCOLS, f'B. Real Milan traffic: mean of {len(days)} days ({", ".join(days)}), 144 ten-minute slots each (mean of 3 training seeds)',
+table(a2, MCOLS, f'B. Real Milan traffic: mean of {len(days)} days ({DAYS_TXT}), 144 ten-minute slots each (mean of {NSEED} training seeds)',
       'Network saving includes the MBS that serves offloaded traffic (MBS power model is a placeholder).')
 fig.suptitle(f'Method comparison - {F.name.split("_")[0]} (DF-DRL-ASM framework, same state, mask and reward for every agent)', fontsize=14, fontweight='bold', x=0.01, ha='left')
 fig.tight_layout(rect=(0, 0, 1, 0.97))
@@ -158,7 +161,7 @@ for meth, _ in METHODS:
     cells.append(row); colors.append(crow)
 with open(F / 'csv/comparison_by_load.csv', 'w', newline='') as f:
     w = csv.DictWriter(f, fieldnames=list(rows_csv[0])); w.writeheader(); w.writerows(rows_csv)
-fig, ax = plt.subplots(figsize=(17, 6.5))
+fig, ax = plt.subplots(figsize=(max(17, 1.75 * (len(ALL) + len(days)) + 3), 6.5))
 t = ax.table(cellText=cells, cellColours=colors, rowLabels=[lbl for _, lbl in METHODS],
              colLabels=[f'Load {l}' for l in ALL] + [f'Milan {d[5:]}' for d in days], loc='center', cellLoc='center', rowLoc='center')
 t.auto_set_font_size(False); t.set_fontsize(10); t.scale(1, 3.4)
@@ -167,7 +170,7 @@ for (i, j), cell in t.get_celld().items():
     if i == 0 or j == -1:
         cell.set_text_props(weight='bold', fontsize=9.5); cell.set_facecolor('#f2f2f2')
 ax.axis('off')
-ax.set_title('Energy saving vs always ACTIVE and packet drop per test scenario (mean of 3 seeds); ✓ drop ≤ 5%, ✗ above',
+ax.set_title(f'Energy saving vs always ACTIVE and packet drop per test scenario (mean of {NSEED} seeds); ✓ drop ≤ 5%, ✗ above',
              fontsize=13, fontweight='bold', loc='left')
 fig.tight_layout(); fig.savefig(F / 'graphs/17b_comparison_by_load.png', dpi=150); plt.close(fig)
 print('wrote csv/comparison_overview.csv, csv/comparison_by_load.csv, graphs/17_comparison_table.png, graphs/17b_comparison_by_load.png')
