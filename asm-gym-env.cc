@@ -5,7 +5,7 @@
  *
  * Stage 3A multi-SBS bridge:
  *   - All SBSs are controlled by Python.
- *   - Each SBS keeps its own 7-dimensional local state.
+ *   - Each SBS keeps its own STATE_DIM-dimensional local CP2 state.
  *   - Each SBS keeps its own 4-dimensional action mask.
  *   - Each SBS has its own local reward.
  *
@@ -101,7 +101,7 @@ AsmGymEnv::GetObservationSpace()
     // Example with 3 SBSs:
     //
     // state:
-    // 3 SBS * 7 values = 21 values
+    // 3 SBS * 10 values = 30 values
     //
     // mask:
     // 3 SBS * 4 values = 12 values
@@ -296,8 +296,8 @@ AsmGymEnv::GetObservation()
          sbsId < numSbs;
          ++sbsId)
     {
-        // Get this SBS's local 7-D state.
-        std::vector<float> state =
+        // Get this SBS's local CP2 state (STATE_DIM values).
+        const std::vector<float> state =
             m_env.State(sbsId);
 
         // Get this SBS's local 4-D action mask.
@@ -306,24 +306,7 @@ AsmGymEnv::GetObservation()
 
 
         // ----------------------------------------------------
-        // Initial MBS-capacity correction
-        //
-        // Before the first environment Step(), MacroCell has
-        // not yet initialized the current-step capacity.
-        //
-        // Logically the MBS is fully available at t = 0.
-        // This keeps Environment V1 unchanged.
-        // ----------------------------------------------------
-
-        if (m_env.CurrentStep() == 0 &&
-            state.size() == STATE_DIM)
-        {
-            state[6] = 1.0f;
-        }
-
-
-        // ----------------------------------------------------
-        // Add this SBS's 7 state values
+        // Add this SBS's state values
         // ----------------------------------------------------
 
         for (float value : state)

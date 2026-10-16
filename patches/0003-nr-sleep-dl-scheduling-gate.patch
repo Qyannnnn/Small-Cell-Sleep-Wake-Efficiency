@@ -1,0 +1,73 @@
+diff --git a/contrib/nr/model/nr-mac-scheduler-ns3.cc b/contrib/nr/model/nr-mac-scheduler-ns3.cc
+index 6f5b3376..bab13b46 100644
+--- a/contrib/nr/model/nr-mac-scheduler-ns3.cc
++++ b/contrib/nr/model/nr-mac-scheduler-ns3.cc
+@@ -268,6 +268,19 @@ NrMacSchedulerNs3::IsUlMcsFixed() const
+     return m_fixedMcsUl;
+ }
+ 
++void
++NrMacSchedulerNs3::SetDlDataSchedulingEnabled(bool enabled)
++{
++    NS_LOG_FUNCTION(this << enabled);
++    m_dlDataSchedulingEnabled = enabled;
++}
++
++bool
++NrMacSchedulerNs3::IsDlDataSchedulingEnabled() const
++{
++    return m_dlDataSchedulingEnabled;
++}
++
+ void
+ NrMacSchedulerNs3::SetStartMcsDl(uint8_t v)
+ {
+@@ -2289,6 +2302,16 @@ NrMacSchedulerNs3::DoScheduleDl(const std::vector<DlHarqInfo>& dlHarqFeedback,
+     NS_LOG_FUNCTION(this);
+     NS_ASSERT(activeDlUe != nullptr);
+ 
++    if (!m_dlDataSchedulingEnabled)
++    {
++        // Sleeping cell: allocate no DL data. Keep the HARQ retransmissions that would have
++        // been scheduled now (ACKs were already processed), so they are sent after wake-up.
++        m_dlHarqToRetransmit.insert(m_dlHarqToRetransmit.end(),
++                                    dlHarqFeedback.begin(),
++                                    dlHarqFeedback.end());
++        return 0;
++    }
++
+     uint8_t dataSymPerSlot = m_macSchedSapUser->GetSymbolsPerSlot() - m_dlCtrlSymbols;
+ 
+     uint8_t dlSymAvail = dataSymPerSlot - ulAllocations.m_totUlSym;
+diff --git a/contrib/nr/model/nr-mac-scheduler-ns3.h b/contrib/nr/model/nr-mac-scheduler-ns3.h
+index f3968a27..3dfe587d 100644
+--- a/contrib/nr/model/nr-mac-scheduler-ns3.h
++++ b/contrib/nr/model/nr-mac-scheduler-ns3.h
+@@ -401,6 +401,19 @@ class NrMacSchedulerNs3 : public NrMacScheduler
+      */
+     bool IsUlMcsFixed() const;
+ 
++    /**
++     * \brief Enable or disable DL user-data scheduling (new data and HARQ retransmissions).
++     *
++     * While disabled, only DL control is allocated; RLC data stays queued and pending
++     * HARQ retransmissions are kept until scheduling is enabled again. Used to model a
++     * sleeping cell without dropping already-scheduled transport blocks.
++     * \param enabled true to schedule DL data (default)
++     */
++    void SetDlDataSchedulingEnabled(bool enabled);
++    /**
++     * \return whether DL user-data scheduling is enabled
++     */
++    bool IsDlDataSchedulingEnabled() const;
+     /**
+      * \brief Set the starting value for the DL MCS
+      * \param v the value
+@@ -865,6 +878,7 @@ class NrMacSchedulerNs3 : public NrMacScheduler
+      */
+     std::map<uint64_t, SlotElem> m_ulAllocationMap;
+ 
++    bool m_dlDataSchedulingEnabled{true}; //!< False while the cell is asleep: no DL data allocation
+     bool m_fixedMcsDl{false};  //!< Fixed MCS for *all* UE in DL
+     bool m_fixedMcsUl{false};  //!< Fixed MCS for *all* UE in UL
+     uint8_t m_startMcsDl{0};   //!< Starting (or fixed) value for DL MCS

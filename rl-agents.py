@@ -1,0 +1,264 @@
+"""Comparison agents for the DF-DRL-ASM framework: masked PPO and tabular Q-learning.
+
+Both expose the same interface as DDQNAgent (ddqn-agent.py) so the trainer, FedAvg, logging and
+evaluation code is shared:
+    select_action(state, mask, explore=True) -> action
+    store_transition(state, action, reward, next_state, done, mask, next_mask)
+    train_step() -> loss or None
+    online_network / target_network / optimizer (state_dict), replay_buffer (.buffer, len),
+    training_steps, epsilon, sample_count()
+Same state (10 inputs), action space (ACTIVE, SM1, SM2, SM3), action mask and reward as DDQN.
+"""
+import math
+import random
+
+import numpy as np
+import torch
+import torch.nn as nn
+import torch.optim as optim
+
+STATE_DIM = 10
+ACTION_DIM = 4
+MODE = slice(3, 7)
+
+
+class _Rollout:
+    """On-policy rollout storage; .buffer mirrors ReplayBuffer for fingerprints."""
+
+    def __init__(self):
+        self.buffer = []
+
+    def __len__(self):
+        return len(self.buffer)
+
+
+class _NoOptimizer:
+    def state_dict(self):
+        return {}
+
+    def load_state_dict(self, state):
+        pass
+
+
+# ============================================================
+# PPO (clipped surrogate, GAE, masked categorical policy)
+# ============================================================
+
+class ActorCritic(nn.Module):
+    def __init__(self, state_dim=STATE_DIM, action_dim=ACTION_DIM, hidden=(64, 64)):
+        super().__init__()
+        self.actor = nn.Sequential(nn.Linear(state_dim, hidden[0]), nn.Tanh(), nn.Linear(hidden[0], hidden[1]), nn.Tanh(),
+                                   nn.Linear(hidden[1], action_dim))
+        self.critic = nn.Sequential(nn.Linear(state_dim, hidden[0]), nn.Tanh(), nn.Linear(hidden[0], hidden[1]), nn.Tanh(),
+                                    nn.Linear(hidden[1], 1))
+
+    def forward(self, state, mask):
+        logits = self.actor(state).masked_fill(~mask, float('-inf'))
+        return torch.distributions.Categorical(logits=logits), self.critic(state).squeeze(-1)
+
+
+class PPOAgent:
+    def __init__(self, learning_rate=3e-4, gamma=0.99, gae_lambda=0.95, clip=0.2, epochs=4, batch_size=64,
+                 rollout_length=512, entropy_coef=0.01, value_coef=0.5, max_grad_norm=0.5, hidden=(64, 64),
+                 initial_active_prob=0.5):
+        self.gamma, self.gae_lambda, self.clip = gamma, gae_lambda, clip
+        self.epochs, self.batch_size, self.rollout_length = epochs, batch_size, rollout_length
+        self.entropy_coef, self.value_coef, self.max_grad_norm = entropy_coef, value_coef, max_grad_norm
+        self.online_network = ActorCritic(hidden=hidden)
+        # Initial policy picks ACTIVE with probability initial_active_prob when all four actions are
+        # feasible: the PPO counterpart of the ACTIVE-biased exploration used for DDQN/Q-learning.
+        if initial_active_prob > 0:
+            with torch.no_grad():
+                self.online_network.actor[-1].bias[0] += math.log(3 * initial_active_prob / (1 - initial_active_prob))
+        self.target_network = self.online_network  # PPO has no target network
+        self.optimizer = optim.Adam(self.online_network.parameters(), lr=learning_rate)
+        self.replay_buffer = _Rollout()
+        self.training_steps = 0
+        self.samples = 0
+        self.epsilon = 0.0  # unused; kept for the shared logging interface
+        self.batch_size_logged = batch_size
+
+    def sample_count(self):
+        return self.samples
+
+    def local_keys(self):
+        return ['actor.4.weight', 'actor.4.bias', 'critic.4.weight', 'critic.4.bias']
+
+    def select_action(self, state, action_mask, explore=True):
+        s = torch.as_tensor(np.asarray(state, dtype=np.float32)).unsqueeze(0)
+        m = torch.as_tensor(np.asarray(action_mask) > 0.5).unsqueeze(0)
+        if not m.any():
+            raise ValueError('Action mask contains no feasible action.')
+        with torch.no_grad():
+            dist, _ = self.online_network(s, m)
+            action = dist.sample() if explore else dist.probs.argmax(-1)
+        return int(action.item())
+
+    def store_transition(self, state, action, reward, next_state, done, action_mask, next_action_mask):
+        self.replay_buffer.buffer.append((np.asarray(state, dtype=np.float32), int(action), float(reward),
+                                          np.asarray(next_state, dtype=np.float32), bool(done),
+                                          np.asarray(action_mask, dtype=np.float32), np.asarray(next_action_mask, dtype=np.float32)))
+        self.samples += 1
+
+    def train_step(self):
+        if len(self.replay_buffer) < self.rollout_length:
+            return None
+        states, actions, rewards, next_states, dones, masks, next_masks = map(np.asarray, zip(*self.replay_buffer.buffer))
+        s = torch.as_tensor(states, dtype=torch.float32)
+        a = torch.as_tensor(actions, dtype=torch.long)
+        m = torch.as_tensor(masks > 0.5)
+        with torch.no_grad():
+            dist, values = self.online_network(s, m)
+            old_logp = dist.log_prob(a)
+            _, next_values = self.online_network(torch.as_tensor(next_states, dtype=torch.float32),
+                                                 torch.as_tensor(next_masks > 0.5))
+        rewards_t = torch.as_tensor(rewards, dtype=torch.float32)
+        dones_t = torch.as_tensor(dones, dtype=torch.float32)
+        # GAE; done (end of episode) stops bootstrapping, as for DDQN.
+        deltas = rewards_t + self.gamma * (1 - dones_t) * next_values - values
+        adv = torch.zeros_like(deltas)
+        running = 0.0
+        for t in reversed(range(len(deltas))):
+            running = deltas[t] + self.gamma * self.gae_lambda * (1 - dones_t[t]) * running
+            adv[t] = running
+        returns = adv + values
+        adv = (adv - adv.mean()) / (adv.std() + 1e-8)
+        losses = []
+        n = len(deltas)
+        for _ in range(self.epochs):
+            for idx in torch.randperm(n).split(self.batch_size):
+                dist, v = self.online_network(s[idx], m[idx])
+                ratio = (dist.log_prob(a[idx]) - old_logp[idx]).exp()
+                policy_loss = -torch.min(ratio * adv[idx], ratio.clamp(1 - self.clip, 1 + self.clip) * adv[idx]).mean()
+                value_loss = nn.functional.mse_loss(v, returns[idx])
+                loss = policy_loss + self.value_coef * value_loss - self.entropy_coef * dist.entropy().mean()
+                self.optimizer.zero_grad()
+                loss.backward()
+                # Clip actor and critic separately so large value gradients do not shrink the policy step.
+                nn.utils.clip_grad_norm_(self.online_network.actor.parameters(), self.max_grad_norm)
+                nn.utils.clip_grad_norm_(self.online_network.critic.parameters(), self.max_grad_norm)
+                self.optimizer.step()
+                self.training_steps += 1
+                losses.append(float(loss.item()))
+        self.replay_buffer.buffer.clear()
+        return float(np.mean(losses))
+
+
+# ============================================================
+# Tabular Q-learning (discretised CP2 state)
+# ============================================================
+
+# Bin edges for the continuous CP2 state inputs; the mode comes from the one-hot block.
+BINS = dict(traffic=[0.1, 0.25, 0.5, 0.75], buffer=[0.05, 0.2, 0.5, 0.8], sinr=[1 / 3, 2 / 3],
+            dwell=[1e-9, 0.5], transition=[1e-9], mbs_free=[1 / 3, 2 / 3])
+_SIZES = [len(BINS['traffic']) + 1, len(BINS['buffer']) + 1, len(BINS['sinr']) + 1, 4,
+          len(BINS['dwell']) + 1, len(BINS['transition']) + 1, len(BINS['mbs_free']) + 1]
+NUM_STATES = int(np.prod(_SIZES))
+
+
+def discretise(state):
+    s = np.asarray(state, dtype=np.float64)
+    parts = [int(np.digitize(s[0], BINS['traffic'])), int(np.digitize(s[1], BINS['buffer'])),
+             int(np.digitize(s[2], BINS['sinr'])), int(np.argmax(s[MODE])),
+             int(np.digitize(s[7], BINS['dwell'])), int(np.digitize(s[8], BINS['transition'])),
+             int(np.digitize(s[9], BINS['mbs_free']))]
+    return int(np.ravel_multi_index(parts, _SIZES))
+
+
+class QTable(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.q = nn.Parameter(torch.zeros(NUM_STATES, ACTION_DIM, dtype=torch.float64), requires_grad=False)
+        self.register_buffer('visits', torch.zeros(NUM_STATES, ACTION_DIM, dtype=torch.float64))
+
+
+class QLearningAgent:
+    def __init__(self, learning_rate=0.1, gamma=0.99, explore_active_prob=0.0, epsilon_start=1.0):
+        self.alpha, self.gamma = learning_rate, gamma
+        self.explore_active_prob = explore_active_prob
+        self.epsilon = epsilon_start
+        self.online_network = QTable()
+        self.target_network = self.online_network  # tabular: no target table
+        self.optimizer = _NoOptimizer()
+        self.replay_buffer = _Rollout()  # holds only the pending transition
+        self.training_steps = 0
+        self.batch_size = 1
+
+    def sample_count(self):
+        return float(self.online_network.visits.sum())
+
+    def select_action(self, state, action_mask, explore=True):
+        mask = np.asarray(action_mask) > 0.5
+        feasible = np.flatnonzero(mask)
+        if len(feasible) == 0:
+            raise ValueError('Action mask contains no feasible action.')
+        if explore and random.random() < self.epsilon:
+            if mask[0] and random.random() < self.explore_active_prob:
+                return 0
+            return int(random.choice(feasible.tolist()))
+        q = self.online_network.q[discretise(state)].numpy().copy()
+        q[~mask] = -np.inf
+        return int(np.argmax(q))
+
+    def store_transition(self, state, action, reward, next_state, done, action_mask, next_action_mask):
+        self.replay_buffer.buffer[:] = [(np.asarray(state, dtype=np.float32), int(action), float(reward),
+                                         np.asarray(next_state, dtype=np.float32), bool(done),
+                                         np.asarray(next_action_mask, dtype=np.float32))]
+
+    def train_step(self):
+        if not self.replay_buffer.buffer:
+            return None
+        state, action, reward, next_state, done, next_mask = self.replay_buffer.buffer.pop()
+        q, visits = self.online_network.q.data, self.online_network.visits
+        s, s2 = discretise(state), discretise(next_state)
+        nxt = q[s2].clone()
+        nxt[torch.as_tensor(next_mask < 0.5)] = -math.inf
+        target = reward + (0.0 if done else self.gamma * float(nxt.max()))
+        td = target - float(q[s, action])
+        q[s, action] += self.alpha * td
+        visits[s, action] += 1
+        self.training_steps += 1
+        return td * td
+
+    @staticmethod
+    def federated_average(agents, scope='all'):
+        """Visit-weighted FedAvg of Q-tables: entry (s,a) is averaged over the agents that visited it."""
+        qs = torch.stack([a.online_network.q.data for a in agents])
+        ns = torch.stack([a.online_network.visits for a in agents])
+        total = ns.sum(0)
+        avg = torch.where(total > 0, (qs * ns).sum(0) / total.clamp(min=1), qs.mean(0))
+        changes = [float((qs[i] - avg).abs().sum()) for i in range(len(agents))]
+        for a in agents:
+            a.online_network.q.data.copy_(avg)
+        return changes
+
+
+def build(algo, **kw):
+    if algo == 'ppo':
+        return PPOAgent(**kw)
+    if algo == 'qlearning':
+        return QLearningAgent(**kw)
+    raise ValueError(algo)
+
+
+if __name__ == '__main__':
+    random.seed(0); np.random.seed(0); torch.manual_seed(0)
+    s = np.zeros(STATE_DIM); s[3] = 1
+    full = np.ones(4); active_only = np.array([1, 0, 0, 0])
+    p = PPOAgent(rollout_length=64, batch_size=16)
+    probs = p.online_network(torch.as_tensor(s, dtype=torch.float32).unsqueeze(0), torch.ones(1, 4, dtype=torch.bool))[0].probs.detach()
+    assert abs(float(probs[0, 0]) - 0.5) < 0.05, probs
+    assert all(p.select_action(s, active_only) == 0 for _ in range(50))
+    for t in range(64):
+        a = p.select_action(s, full); p.store_transition(s, a, 1.0 if a == 0 else -1.0, s, t == 63, full, full)
+    assert p.train_step() is not None and len(p.replay_buffer) == 0 and p.training_steps > 0
+    q = QLearningAgent(explore_active_prob=0.5)
+    q.epsilon = 0
+    for _ in range(200):
+        a = q.select_action(s, full); q.store_transition(s, a, 1.0 if a == 2 else 0.0, s, True, full, full); q.train_step()
+        q.epsilon = 0.3
+    q.epsilon = 0
+    assert q.select_action(s, full) == 2 and q.select_action(s, active_only) == 0
+    q2 = QLearningAgent(); QLearningAgent.federated_average([q, q2])
+    assert torch.equal(q.online_network.q, q2.online_network.q) and float(q2.online_network.q[discretise(s), 2]) > 0.9
+    print(f'rl-agents self-test PASS (Q-table {NUM_STATES} states x {ACTION_DIM} actions)')

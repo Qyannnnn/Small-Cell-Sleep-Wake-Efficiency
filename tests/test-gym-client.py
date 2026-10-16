@@ -32,7 +32,7 @@ DDQNAgent = ddqn_module.DDQNAgent
 # ============================================================
 
 NUM_SBS = 3
-STATE_DIM = 7
+STATE_DIM = 10
 ACTION_DIM = 4
 METRIC_DIM = 12
 

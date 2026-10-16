@@ -56,6 +56,8 @@ def read_observation(proc,log,timeout):
 
 def main():
     ap=argparse.ArgumentParser()
+    ap.add_argument('--fixed-action',type=int,choices=[0,1,2,3],default=0,help='Mode every SBS requests each step: 0=ACTIVE, 1=SM1, 2=SM2, 3=SM3')
+    ap.add_argument('--mbs-offload',action='store_true',help='Enable MBS NR fallback')
     ap.add_argument('--backend',choices=['logical','nr'],default='nr')
     ap.add_argument('--transport',choices=['pipe','gym'],default='pipe')
     ap.add_argument('--port',type=int,default=5559)
@@ -73,7 +75,15 @@ def main():
     ap.add_argument('--max-wall-seconds',type=float,default=1800)
     ap.add_argument('--epsilon-horizon',type=int,default=20000)
     ap.add_argument('--weights',type=float,nargs=5,default=[1,1,3,1,.2])
+    ap.add_argument('--trace',type=Path,help='Real-traffic CSV (prepare-milan.py): one episode per row with per-SBS loads sbs0..sbsN')
+    ap.add_argument('--trace-rows',default='',help='Optional row range start:end of the trace')
     args=ap.parse_args()
+    trace=None
+    if args.trace:
+        with args.trace.open() as f: trace=list(csv.DictReader(f))
+        if args.trace_rows:
+            a,b=args.trace_rows.split(':'); trace=trace[int(a or 0):int(b) if b else None]
+        args.episodes=len(trace)
     if args.transport=='gym' and args.backend!='nr': ap.error('gym transport is implemented for NR backend')
     if args.steps<1 or args.episodes<1 or args.epsilon_horizon<1 or args.load<0: ap.error('invalid bounded training configuration')
     if args.transport=='gym':
@@ -85,14 +95,14 @@ def main():
     random.seed(args.seed); np.random.seed(args.seed); torch.manual_seed(args.seed); torch.set_num_threads(1)
     agents=[ddqn.DDQNAgent() for _ in range(args.agents)]
     initial=[torch.cat([p.detach().flatten() for p in a.online_network.parameters()]).clone() for a in agents]
-    cfg=vars(args).copy(); cfg['output']=str(out); cfg.update(traffic_reference_packets=15,ema_alpha=.1,throughput_reference_bps=96e6,max_delay_s=.05,queue_capacity_packets=50,interval_s=.001,transition_power_w=11.7,sinr_normalization='engineering clip((dB+10)/40,0,1); missing DOCX specification',mbs_free_capacity='unmeasured 1.0 for NR no-offload scenario',input_dim=7,output_dim=4,gamma=.95,batch_size=64,replay_capacity=10000,target_sync=200,hidden=[64,64],transport='ns3-gym' if args.transport=='gym' else 'live ns-3 stdio',torch_version=str(torch.__version__))
+    cfg=vars(args).copy(); cfg['output']=str(out); cfg['trace']=str(args.trace) if args.trace else None; cfg.update(traffic_reference_packets=15,ema_alpha=.3,throughput_reference_mbps=75,max_delay_s=.05,queue_capacity_packets=100,interval_s=.001,transition_power_w=11.7,sinr_normalization='CP2: mean linear SINR over SBS UEs -> dB -> clip((dB-gamma_min)/(gamma_max-gamma_min)); gamma_min=40, gamma_max=80 dB measured (CP2 gives none)',mbs_free_capacity='CP2: max(0,C_max-C_used)/C_max per interval; 0 without MBS offload',state_layout='traffic,buffer,sinr,one-hot ACTIVE/SM1/SM2/SM3,dwell,transition,mbs_free',reward_terms='CP2 Table 5: E=(P_active-P)/P_active with P_active=22.7W; R=min(1,Mbps/R_ref); L=drops/max(1,served+drops); D=min(1,mean delay/D_max); C=1 if a transition is initiated',input_dim=ddqn.STATE_DIM,output_dim=4,gamma=.95,batch_size=64,replay_capacity=ddqn.REPLAY_CAPACITY,target_sync=200,hidden=[64,64],transport='ns3-gym' if args.transport=='gym' else 'live ns-3 stdio',torch_version=str(torch.__version__))
     (out/'config.json').write_text(json.dumps(cfg,indent=2))
-    fields=['episode','step','global_step','agent','action','reward','energy','throughput','loss_component','delay','switching','epsilon','loss','replay_size','optimizer_updates','sinr_db','sinr_samples','delivered_packets','arrivals','drops','waiting','power_w','queue_start','delivered_delay_sum_s','waiting_age_sum_s','transition_s','mode_changed','transition_duration_s']
-    stepfile=(out/'steps.csv').open('w'); writer=csv.DictWriter(stepfile,fieldnames=fields); writer.writeheader()
+    fields=['episode','step','global_step','agent','action','reward','energy','throughput','loss_component','delay','switching','epsilon','loss','replay_size','optimizer_updates','sinr_db','sinr_samples','delivered_packets','arrivals','drops','waiting','power_w','queue_start','delivered_delay_sum_s','waiting_age_sum_s','transition_s','sbs_buffer','switch_initiated']
+    stepfile=(out/'steps.csv').open('w'); writer=csv.DictWriter(stepfile,fieldnames=fields,extrasaction='ignore'); writer.writeheader()
     aggfile=(out/'fedavg.jsonl').open('w')
     transitions=(out/'transitions.jsonl').open('w')
-    episode_fields=['episode','seed','load','agent','steps','mean_reward','mean_ddqn_loss','epsilon_start','epsilon_end','modeled_energy_j','delivered_packets','throughput_mbps','dropped_packets','packet_loss_fraction','mean_delivered_delay_ms','action_active','action_sm1','action_sm2','action_sm3','optimizer_updates_start','optimizer_updates_end','replay_start','replay_end']
-    episode_file=(out/'episodes.csv').open('w');episode_writer=csv.DictWriter(episode_file,fieldnames=episode_fields);episode_writer.writeheader()
+    episode_fields=['episode','slot','time','sbs_load','seed','load','agent','steps','mean_reward','mean_ddqn_loss','epsilon_start','epsilon_end','modeled_energy_j','delivered_packets','throughput_mbps','dropped_packets','packet_loss_fraction','mean_delivered_delay_ms','action_active','action_sm1','action_sm2','action_sm3','optimizer_updates_start','optimizer_updates_end','replay_start','replay_end']
+    episode_file=(out/'episodes.csv').open('w');episode_writer=csv.DictWriter(episode_file,fieldnames=episode_fields,extrasaction='ignore');episode_writer.writeheader()
     persistence_file=(out/'episode-persistence.jsonl').open('w')
     previous_end=None
     global_step=0; summary=[]; started=time.monotonic(); proc=None; gymenv=None; error=None
@@ -100,13 +110,16 @@ def main():
       for ep in range(args.episodes):
         progress_start=[agent_progress(a) for a in agents]
         if previous_end is not None and progress_start!=previous_end: raise RuntimeError('agent state reset between episodes')
-        episode_load=float(np.random.uniform(.3,2)) if args.load==0 else args.load
+        row=trace[ep] if trace else None
+        episode_load=float(row['mean_load']) if row else float(np.random.uniform(.3,2)) if args.load==0 else args.load
         binary=ROOT/'build/scratch/fyp-gym-bridge'/f'ns3.40-fyp-{args.backend}-train-optimized'
         if not binary.exists():
             matches=list(binary.parent.glob(f'ns3.40-fyp-{args.backend}-train-*'))
             if len(matches)!=1: raise FileNotFoundError(binary)
             binary=matches[0]
         command=[str(binary),f'--numSbs={args.sbs}',f'--uesPerSbs={args.ues_per_sbs}',f'--steps={args.steps}',f'--seed={args.seed+ep}',f'--load={episode_load}']
+        if row: command.append('--sbsLoads='+','.join(row[f'sbs{i}'] for i in range(args.sbs)))
+        if args.backend=='nr' and args.mbs_offload: command.append('--mbsOffload=1')
         if args.transport=='gym': command.append(f'--openGymPort={args.port}')
         if args.nr_diagnostics and args.backend=='nr': command.append(f'--diagnosticsPrefix={out}/nr-episode-{ep}')
         env=os.environ.copy(); env['LD_LIBRARY_PATH']=str(ROOT/'build/lib')
@@ -132,12 +145,14 @@ def main():
           epsilon_start=[max(.05,1-.95*min(global_step,args.epsilon_horizon)/args.epsilon_horizon)]*args.agents
           for step in range(args.steps):
             if time.monotonic()-started>args.max_wall_seconds: raise TimeoutError('training wall budget reached')
-            states=np.asarray(obs['state']).reshape(args.sbs,7); masks=np.asarray(obs['mask']).reshape(args.sbs,4)
+            states=np.asarray(obs['state']).reshape(args.sbs,ddqn.STATE_DIM); masks=np.asarray(obs['mask']).reshape(args.sbs,4)
             if not np.isfinite(states).all() or np.any(states<0) or np.any(states>1): raise ValueError('state bounds')
             actions=[0]*args.sbs
             for i,a in enumerate(agents):
               a.epsilon=max(.05,1-.95*min(global_step,args.epsilon_horizon)/args.epsilon_horizon)
-              actions[i]=0  # Force ACTIVE
+              # Always request the fixed mode; it is feasible in every ASM phase.
+              if not masks[i][args.fixed_action]: raise ValueError('fixed action masked')
+              actions[i]=args.fixed_action
             if gymenv:
               signal.alarm(math.ceil(args.timeout));data,_,done,info=gymenv.step(actions);signal.alarm(0)
               nxt=gym_snapshot(data,info)
@@ -145,7 +160,7 @@ def main():
             else:
               proc.stdin.write(' '.join(map(str,actions))+'\n'); proc.stdin.flush()
               nxt=read_observation(proc,log,args.timeout)
-            ns=np.asarray(nxt['state']).reshape(args.sbs,7); nm=np.asarray(nxt['mask']).reshape(args.sbs,4)
+            ns=np.asarray(nxt['state']).reshape(args.sbs,ddqn.STATE_DIM); nm=np.asarray(nxt['mask']).reshape(args.sbs,4)
             if not np.isfinite(ns).all() or np.any(ns<0) or np.any(ns>1): raise ValueError('next state bounds')
             totals=nxt['totals']
             if totals['generated']!=totals['delivered']+totals['dropped']+totals['waiting']: raise ValueError('packet accounting mismatch')
@@ -180,7 +195,7 @@ def main():
           previous_end=[agent_progress(a) for a in agents]
           persistence_file.write(json.dumps(dict(episode=ep,start=progress_start,end=previous_end,previous_episode_persisted=ep>0))+'\n');persistence_file.flush()
           for i,a in enumerate(agents):
-            episode_writer.writerow(dict(episode=ep,seed=args.seed+ep,load=episode_load,agent=i,steps=step+1,mean_reward=float(rewards[i]/(step+1)),mean_ddqn_loss=float(np.mean(agent_losses[i])) if agent_losses[i] else '',epsilon_start=epsilon_start[i],epsilon_end=a.epsilon,modeled_energy_j=float(energy[i]),delivered_packets=int(delivered[i]),throughput_mbps=float(delivered[i])*1200*8/((step+1)*.001)/1e6,dropped_packets=int(drops[i]),packet_loss_fraction=float(drops[i])/max(1,int(arrivals[i])),mean_delivered_delay_ms=float(delay_sum[i])/max(1,int(delivered[i]))*1000,action_active=int(action_counts[i,0]),action_sm1=int(action_counts[i,1]),action_sm2=int(action_counts[i,2]),action_sm3=int(action_counts[i,3]),optimizer_updates_start=progress_start[i]['updates'],optimizer_updates_end=a.training_steps,replay_start=progress_start[i]['replay_size'],replay_end=len(a.replay_buffer)))
+            episode_writer.writerow(dict(episode=ep,slot=row['slot'] if row else '',time=row['time'] if row else '',sbs_load=row[f'sbs{i}'] if row else '',seed=args.seed+ep,load=episode_load,agent=i,steps=step+1,mean_reward=float(rewards[i]/(step+1)),mean_ddqn_loss=float(np.mean(agent_losses[i])) if agent_losses[i] else '',epsilon_start=epsilon_start[i],epsilon_end=a.epsilon,modeled_energy_j=float(energy[i]),delivered_packets=int(delivered[i]),throughput_mbps=float(delivered[i])*1200*8/((step+1)*.001)/1e6,dropped_packets=int(drops[i]),packet_loss_fraction=float(drops[i])/max(1,int(arrivals[i])),mean_delivered_delay_ms=float(delay_sum[i])/max(1,int(delivered[i]))*1000,action_active=int(action_counts[i,0]),action_sm1=int(action_counts[i,1]),action_sm2=int(action_counts[i,2]),action_sm3=int(action_counts[i,3]),optimizer_updates_start=progress_start[i]['updates'],optimizer_updates_end=a.training_steps,replay_start=progress_start[i]['replay_size'],replay_end=len(a.replay_buffer)))
           episode_file.flush();stepfile.flush();transitions.flush()
     except BaseException as exc:
       error=repr(exc)
@@ -197,6 +212,6 @@ def main():
         path=out/f'agent-{i}.pt'; delta=float((torch.cat([p.detach().flatten() for p in a.online_network.parameters()])-initial[i]).abs().sum())
         torch.save(dict(online=a.online_network.state_dict(),target=a.target_network.state_dict(),optimizer=a.optimizer.state_dict(),updates=a.training_steps,seed=args.seed,config=cfg,replay=list(a.replay_buffer.buffer),epsilon=a.epsilon,global_step=global_step,python_rng=random.getstate(),numpy_rng=np.random.get_state(),torch_rng=torch.get_rng_state()),path)
         evidence.append(dict(agent=i,optimizer_updates=a.training_steps,replay_size=len(a.replay_buffer),replay_samples=a.training_steps*a.batch_size,parameter_l1_change=delta,checkpoint=str(path)))
-      result=dict(status='PASS' if error is None and len(summary)==args.episodes and all(a.training_steps>0 for a in agents) else 'PARTIAL',error=error,backend=args.backend,global_steps=global_step,episodes=summary,agents=evidence,wall_seconds=time.monotonic()-started)
+      result=dict(status='PASS' if error is None and len(summary)==args.episodes else 'PARTIAL',error=error,backend=args.backend,global_steps=global_step,episodes=summary,agents=evidence,wall_seconds=time.monotonic()-started)
       (out/'summary.json').write_text(json.dumps(result,indent=2)); stepfile.close(); aggfile.close(); transitions.close();episode_file.close();persistence_file.close(); print(json.dumps(result,indent=2))
 if __name__=='__main__': main()

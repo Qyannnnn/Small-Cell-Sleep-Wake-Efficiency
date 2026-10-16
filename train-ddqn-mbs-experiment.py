@@ -7,14 +7,24 @@ ROOT=Path(__file__).resolve().parents[2]
 HERE=Path(__file__).resolve().parent
 spec=importlib.util.spec_from_file_location('ddqn',HERE/'ddqn-agent.py')
 ddqn=importlib.util.module_from_spec(spec); spec.loader.exec_module(ddqn)
+spec=importlib.util.spec_from_file_location('rl_agents',HERE/'rl-agents.py')
+rl=importlib.util.module_from_spec(spec); spec.loader.exec_module(rl)
+DEFAULT_LR=dict(ddqn=ddqn.LEARNING_RATE,ppo=3e-4,qlearning=0.1)
 
-def fedavg(agents,counts):
+def fedavg(agents,counts,scope='all'):
+    """Sample-weighted FedAvg of the online networks. scope='hidden' keeps each agent's
+    output layer local (personalised FedAvg) and averages only the hidden layers."""
     total=sum(counts)
     if total<=0: raise ValueError('FedAvg needs positive sample count')
     states=[a.online_network.state_dict() for a in agents]
-    avg={k:sum(s[k]*(n/total) for s,n in zip(states,counts)) for k in states[0]}
+    if hasattr(agents[0],'federated_average'): return agents[0].federated_average(agents,scope)
+    keys=list(states[0])
+    if scope=='hidden':  # output layer(s) stay local
+        local=agents[0].local_keys() if hasattr(agents[0],'local_keys') else keys[-2:]
+        keys=[k for k in keys if k not in local]
+    avg={k:sum(s[k]*(n/total) for s,n in zip(states,counts)) for k in keys}
     before=[{k:v.clone() for k,v in s.items()} for s in states]
-    for a in agents: a.online_network.load_state_dict(avg)
+    for a in agents: a.online_network.load_state_dict(avg,strict=False)
     return [sum((before[i][k]-avg[k]).abs().sum().item() for k in avg) for i in range(len(agents))]
 
 def agent_progress(agent):
@@ -68,13 +78,30 @@ def main():
     ap.add_argument('--seed',type=int,default=13)
     ap.add_argument('--load',type=float,default=1,help='Fixed smoke load; use 0 to draw U(.3,2) each episode per DOCX')
     ap.add_argument('--fedavg-interval',type=int,default=0)
+    ap.add_argument('--fedavg-scope',choices=['all','hidden'],default='all',help='all = CP2 FedAvg of every layer; hidden = keep the output layer local')
     ap.add_argument('--nr-diagnostics',action='store_true',help='Write passive NR diagnostic CSV files for each episode')
     ap.add_argument('--output',type=Path,default=HERE/'overnight/training-demo')
     ap.add_argument('--timeout',type=float,default=120)
     ap.add_argument('--max-wall-seconds',type=float,default=1800)
     ap.add_argument('--epsilon-horizon',type=int,default=20000)
     ap.add_argument('--weights',type=float,nargs=5,default=[1,1,3,1,.2])
+    ap.add_argument('--explore-active-prob',type=float,default=0,help='Share of exploratory actions forced to ACTIVE when feasible (0 = plain epsilon-greedy)')
+    ap.add_argument('--warmup-active-episodes',type=int,default=0,help='Initial episodes where every SBS stays ACTIVE; agents still store and learn; epsilon decay starts afterwards')
+    # DDQN hyperparameters (CP2 Algorithm 3 grid); defaults are the ddqn-agent.py values.
+    ap.add_argument('--algo',choices=['ddqn','ppo','qlearning'],default='ddqn',help='Agent inside the DF-DRL-ASM framework')
+    ap.add_argument('--lr',type=float,default=None,help='Learning rate (default: DDQN 1e-3, PPO 3e-4, Q-learning alpha 0.1)')
+    ap.add_argument('--ppo-rollout',type=int,default=512,help='PPO steps per agent between policy updates')
+    ap.add_argument('--ppo-epochs',type=int,default=4)
+    ap.add_argument('--ppo-entropy',type=float,default=0.01)
+    ap.add_argument('--gamma',type=float,default=ddqn.GAMMA)
+    ap.add_argument('--batch-size',type=int,default=ddqn.BATCH_SIZE)
+    ap.add_argument('--target-sync',type=int,default=ddqn.TARGET_UPDATE_INTERVAL)
+    ap.add_argument('--replay-capacity',type=int,default=ddqn.REPLAY_CAPACITY)
+    ap.add_argument('--hidden',type=int,nargs=2,default=[64,64])
     args=ap.parse_args()
+    if not 0<=args.explore_active_prob<=1 or args.warmup_active_episodes<0: ap.error('invalid exploration configuration')
+    if args.lr is None: args.lr=DEFAULT_LR[args.algo]
+    if args.algo=='ppo' and args.warmup_active_episodes: ap.error('PPO is on-policy: forced ACTIVE warm-up actions cannot be used (its initial policy is ACTIVE-biased instead)')
     if args.transport=='gym' and args.backend!='nr': ap.error('gym transport is implemented for NR backend')
     if args.steps<1 or args.episodes<1 or args.epsilon_horizon<1 or args.load<0: ap.error('invalid bounded training configuration')
     if args.transport=='gym':
@@ -84,11 +111,22 @@ def main():
     if not out.is_relative_to(HERE): ap.error('output must be inside FYP bridge')
     out.mkdir(parents=True,exist_ok=False)
     random.seed(args.seed); np.random.seed(args.seed); torch.manual_seed(args.seed); torch.set_num_threads(1)
-    agents=[ddqn.DDQNAgent() for _ in range(args.agents)]
+    def make_agent():
+        if args.algo=='ppo':
+            return rl.PPOAgent(learning_rate=args.lr,gamma=args.gamma,batch_size=args.batch_size,rollout_length=args.ppo_rollout,
+                               epochs=args.ppo_epochs,entropy_coef=args.ppo_entropy,hidden=tuple(args.hidden),initial_active_prob=args.explore_active_prob)
+        if args.algo=='qlearning':
+            return rl.QLearningAgent(learning_rate=args.lr,gamma=args.gamma,explore_active_prob=args.explore_active_prob)
+        return ddqn.DDQNAgent(learning_rate=args.lr,gamma=args.gamma,batch_size=args.batch_size,replay_capacity=args.replay_capacity,
+                              target_update_interval=args.target_sync,hidden=tuple(args.hidden),explore_active_prob=args.explore_active_prob)
+    agents=[make_agent() for _ in range(args.agents)]
+    warmup_steps=args.warmup_active_episodes*args.steps
+    # Linear epsilon decay (CP2 Algorithm 1), counted from the end of the ACTIVE warm-up.
+    epsilon=lambda: max(.05,1-.95*min(max(0,global_step-warmup_steps),args.epsilon_horizon)/args.epsilon_horizon)
     initial=[torch.cat([p.detach().flatten() for p in a.online_network.parameters()]).clone() for a in agents]
-    cfg=vars(args).copy(); cfg['output']=str(out); cfg.update(traffic_reference_packets=15,ema_alpha=.1,throughput_reference_bps=96e6,max_delay_s=.05,queue_capacity_packets=50,interval_s=.001,transition_power_w=11.7,sinr_normalization='engineering clip((dB+10)/40,0,1); missing DOCX specification',mbs_free_capacity='unmeasured 1.0 for NR no-offload scenario',input_dim=7,output_dim=4,gamma=.95,batch_size=64,replay_capacity=10000,target_sync=200,hidden=[64,64],transport='ns3-gym' if args.transport=='gym' else 'live ns-3 stdio',torch_version=str(torch.__version__))
+    cfg=vars(args).copy(); cfg['output']=str(out); cfg.update(traffic_reference_packets=15,ema_alpha=.3,throughput_reference_mbps=75,max_delay_s=.05,queue_capacity_packets=100,interval_s=.001,transition_power_w=11.7,sinr_normalization='CP2: mean linear SINR over SBS UEs -> dB -> clip((dB-gamma_min)/(gamma_max-gamma_min)); gamma_min=40, gamma_max=80 dB measured (CP2 gives none)',mbs_free_capacity='CP2: max(0,C_max-C_used)/C_max per interval; 0 without MBS offload',state_layout='traffic,buffer,sinr,one-hot ACTIVE/SM1/SM2/SM3,dwell,transition,mbs_free',reward_terms='CP2 Table 5: E=(P_active-P)/P_active with P_active=22.7W; R=min(1,Mbps/R_ref); L=drops/max(1,served+drops); D=min(1,mean delay/D_max); C=1 if a transition is initiated',input_dim=ddqn.STATE_DIM,output_dim=4,learning_rate=args.lr,batch_size=args.batch_size,replay_capacity=args.replay_capacity,target_sync=args.target_sync,transport='ns3-gym' if args.transport=='gym' else 'live ns-3 stdio',torch_version=str(torch.__version__))
     (out/'config.json').write_text(json.dumps(cfg,indent=2))
-    fields=['episode','step','global_step','agent','action','reward','energy','throughput','loss_component','delay','switching','epsilon','loss','replay_size','optimizer_updates','sinr_db','sinr_samples','delivered_packets','arrivals','drops','waiting','power_w','queue_start','delivered_delay_sum_s','waiting_age_sum_s','transition_s','mode_changed','transition_duration_s']
+    fields=['episode','step','global_step','agent','action','reward','energy','throughput','loss_component','delay','switching','epsilon','loss','replay_size','optimizer_updates','sinr_db','sinr_samples','delivered_packets','arrivals','drops','waiting','power_w','queue_start','delivered_delay_sum_s','waiting_age_sum_s','transition_s','sbs_buffer','switch_initiated']
     stepfile=(out/'steps.csv').open('w'); writer=csv.DictWriter(stepfile,fieldnames=fields,extrasaction='ignore'); writer.writeheader()
     aggfile=(out/'fedavg.jsonl').open('w')
     transitions=(out/'transitions.jsonl').open('w')
@@ -131,15 +169,19 @@ def main():
           else: obs=read_observation(proc,log,args.timeout)
           rewards=np.zeros(args.agents); losses=[]
           agent_losses=[[] for _ in agents]; energy=np.zeros(args.agents); delivered=np.zeros(args.agents,dtype=int); drops=np.zeros(args.agents,dtype=int); arrivals=np.zeros(args.agents,dtype=int); delay_sum=np.zeros(args.agents); action_counts=np.zeros((args.agents,4),dtype=int)
-          epsilon_start=[max(.05,1-.95*min(global_step,args.epsilon_horizon)/args.epsilon_horizon)]*args.agents
+          warmup=ep<args.warmup_active_episodes
+          epsilon_start=[epsilon()]*args.agents
           for step in range(args.steps):
             if time.monotonic()-started>args.max_wall_seconds: raise TimeoutError('training wall budget reached')
-            states=np.asarray(obs['state']).reshape(args.sbs,7); masks=np.asarray(obs['mask']).reshape(args.sbs,4)
+            states=np.asarray(obs['state']).reshape(args.sbs,ddqn.STATE_DIM); masks=np.asarray(obs['mask']).reshape(args.sbs,4)
             if not np.isfinite(states).all() or np.any(states<0) or np.any(states>1): raise ValueError('state bounds')
             actions=[0]*args.sbs
             for i,a in enumerate(agents):
-              a.epsilon=max(.05,1-.95*min(global_step,args.epsilon_horizon)/args.epsilon_horizon)
-              actions[i]=a.select_action(states[i],masks[i])
+              if args.algo!='ppo': a.epsilon=epsilon()
+              if warmup:
+                if not masks[i][0]: raise ValueError('ACTIVE masked during warm-up')
+                actions[i]=0
+              else: actions[i]=a.select_action(states[i],masks[i])
             if gymenv:
               signal.alarm(math.ceil(args.timeout));data,_,done,info=gymenv.step(actions);signal.alarm(0)
               nxt=gym_snapshot(data,info)
@@ -147,7 +189,7 @@ def main():
             else:
               proc.stdin.write(' '.join(map(str,actions))+'\n'); proc.stdin.flush()
               nxt=read_observation(proc,log,args.timeout)
-            ns=np.asarray(nxt['state']).reshape(args.sbs,7); nm=np.asarray(nxt['mask']).reshape(args.sbs,4)
+            ns=np.asarray(nxt['state']).reshape(args.sbs,ddqn.STATE_DIM); nm=np.asarray(nxt['mask']).reshape(args.sbs,4)
             if not np.isfinite(ns).all() or np.any(ns<0) or np.any(ns>1): raise ValueError('next state bounds')
             totals=nxt['totals']
             if totals['generated']!=totals['delivered']+totals['dropped']+totals['waiting']: raise ValueError('packet accounting mismatch')
@@ -166,7 +208,7 @@ def main():
               transitions.write(json.dumps(dict(episode=ep,step=step+1,agent=i,state=states[i].tolist(),action=int(actions[i]),mask=masks[i].tolist(),components=dict(zip(['energy','throughput','loss','delay','switching'],map(float,t))),reward=reward,next_state=ns[i].tolist(),next_mask=nm[i].tolist(),done=bool(nxt['done']),metrics=metrics,modeled_energy_j=float(metrics['power_w'])*.001,training_loss=loss,optimizer_updates=a.training_steps))+'\n')
               writer.writerow(dict(episode=ep,step=step+1,global_step=global_step,agent=i,action=actions[i],reward=reward,energy=t[0],throughput=t[1],loss_component=t[2],delay=t[3],switching=t[4],epsilon=a.epsilon,loss='' if loss is None else loss,replay_size=len(a.replay_buffer),optimizer_updates=a.training_steps,**metrics))
             if args.fedavg_interval and global_step%args.fedavg_interval==0 and len(agents)>1:
-              counts=[len(a.replay_buffer) for a in agents]; changes=fedavg(agents,counts)
+              counts=[a.sample_count() if hasattr(a,'sample_count') else len(a.replay_buffer) for a in agents]; changes=fedavg(agents,counts,args.fedavg_scope)
               aggfile.write(json.dumps(dict(step=global_step,counts=counts,parameter_l1_changes=changes))+'\n'); aggfile.flush()
             if global_step%100==0:
               stepfile.flush();
@@ -178,7 +220,7 @@ def main():
           if gymenv: gymenv.close();gymenv=None
           proc.wait(timeout=30)
           if proc.returncode: raise RuntimeError(f'simulator exit {proc.returncode}')
-          summary.append(dict(episode=ep,load=episode_load,steps=step+1,rewards=rewards.tolist(),mean_loss=float(np.mean(losses)) if losses else None,simulation_totals=obs.get("totals"),mbs=obs.get("mbs",{}),sbs_metrics=obs.get("metrics",[])))
+          summary.append(dict(episode=ep,warmup=warmup,load=episode_load,steps=step+1,rewards=rewards.tolist(),mean_loss=float(np.mean(losses)) if losses else None,simulation_totals=obs.get("totals"),mbs=obs.get("mbs",{}),sbs_metrics=obs.get("metrics",[])))
           previous_end=[agent_progress(a) for a in agents]
           persistence_file.write(json.dumps(dict(episode=ep,start=progress_start,end=previous_end,previous_episode_persisted=ep>0))+'\n');persistence_file.flush()
           for i,a in enumerate(agents):
