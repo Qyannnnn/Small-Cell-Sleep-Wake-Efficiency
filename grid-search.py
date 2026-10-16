@@ -1,0 +1,267 @@
+#!/usr/bin/env python3
+"""One hyperparameter grid search for every agent in the DF-DRL-ASM framework (CP2 Algorithm 3,
+extended from DDQN to PPO and Q-learning, plus the CP2 reward-weight search for the drop weight w_L).
+
+All agents share the same framework and the same rules; only the searched values differ:
+  - training: federated (FedAvg), load ~ U(0.3, 2.0) per episode, same seeds, same episode budget
+  - validation: greedy policy on unseen traffic (seed 1000) at the preset's validation loads
+  - selection (preset rules): a combination is feasible only if EVERY training seed meets the drop
+    limit at EVERY selection load, and at the robustness load drops at most `robust_margin` above
+    always ACTIVE; best = lowest mean SBS power among feasible combinations. If none is feasible, the
+    combination with the smallest worst-case violation is taken and this is recorded.
+
+Presets (the searched values and rules of each grid, kept so every grid stays reproducible):
+  v4  44 combinations, 1 seed, gamma searched, mean drop <= 5% at 0.3/0.7/1.0, load 1.5 within +5 points
+  v5  24 combinations x 2 seeds, gamma fixed 0.99, w_L in {3, 6, 10}, drop <= 2% at 0.1/0.3/0.7/1.0 in
+      every seed, load 1.5 within +2 points of always ACTIVE
+
+Outputs (OUT): <algo>/<combo>/seed<s>/ runs, ranking.json, ranking.csv, ranking.txt, best.json, grid_search.png.
+best.json is read by run-final-experiment.py --grid-dir.
+
+Examples:
+  python3 grid-search.py --preset v5 --fedavg-interval 1000
+  python3 grid-search.py --preset v5 --rank-only --output results/grid-v5-qos_20261016-1200
+"""
+import argparse, csv, itertools, json, statistics as st, subprocess, sys, time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+PY = str(HERE / '.venv/bin/python') if (HERE / '.venv/bin/python').exists() else sys.executable
+COMMON = ['--backend', 'nr', '--agents', '7', '--sbs', '7', '--ues-per-sbs', '2', '--steps', '128', '--mbs-offload']
+CP2_WEIGHTS = ['1', '1', '3', '1', '0.2']  # w_E, w_R, w_L, w_D, w_C
+
+PRESETS = {
+    'v4': dict(
+        grids={'ddqn': {'lr': ['0.001', '0.0005'], 'gamma': ['0.95', '0.99'], 'epsilon_horizon': ['20000', '40000'], 'target_sync': ['200', '500']},
+               'ppo': {'lr': ['0.0003', '0.001'], 'gamma': ['0.95', '0.99'], 'rollout': ['256', '512'], 'entropy': ['0.01', '0.001']},
+               'qlearning': {'alpha': ['0.05', '0.1', '0.3'], 'gamma': ['0.95', '0.99'], 'epsilon_horizon': ['20000', '40000']}},
+        fixed={'ddqn': {}, 'ppo': {}, 'qlearning': {}},
+        seeds=['13'], val_loads=['0.3', '0.7', '1', '1.5'], select=['0.3', '0.7', '1'], robust='1.5',
+        tau=0.05, robust_margin=0.05, rule='mean'),
+    'v5': dict(
+        grids={'ddqn': {'lr': ['0.001', '0.0005'], 'epsilon_horizon': ['20000', '40000'], 'w_loss': ['3', '6', '10']},
+               'ppo': {'rollout': ['256', '512'], 'w_loss': ['3', '6', '10']},
+               'qlearning': {'alpha': ['0.1', '0.3'], 'w_loss': ['3', '6', '10']}},
+        fixed={'ddqn': {'gamma': '0.99', 'target_sync': '500'},
+               'ppo': {'lr': '0.001', 'gamma': '0.99', 'entropy': '0.01'},
+               'qlearning': {'gamma': '0.99', 'epsilon_horizon': '40000'}},
+        seeds=['13', '10013'], val_loads=['0.1', '0.3', '0.7', '1', '1.5'], select=['0.1', '0.3', '0.7', '1'], robust='1.5',
+        tau=0.02, robust_margin=0.02, rule='every-seed-every-load'),
+}
+# Grid name -> trainer option ('w_loss' becomes the third reward weight).
+FLAG = {'lr': '--lr', 'alpha': '--lr', 'gamma': '--gamma', 'epsilon_horizon': '--epsilon-horizon', 'target_sync': '--target-sync',
+        'rollout': '--ppo-rollout', 'entropy': '--ppo-entropy'}
+SHORT = {'lr': 'lr', 'alpha': 'a', 'gamma': 'g', 'epsilon_horizon': 'ke', 'target_sync': 'kt', 'rollout': 'ro', 'entropy': 'ent', 'w_loss': 'wl'}
+# Fixed for every agent in every preset.
+BASE = {'ddqn': ['--batch-size', '64', '--replay-capacity', '25000', '--hidden', '64', '64', '--warmup-active-episodes', '20',
+                 '--explore-active-prob', '0.5'],
+        'qlearning': ['--warmup-active-episodes', '20', '--explore-active-prob', '0.5'],
+        'ppo': ['--batch-size', '64', '--hidden', '64', '64', '--explore-active-prob', '0.5']}  # PPO: ACTIVE-biased initial policy
+VAL_SEED = '1000'
+
+ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+ap.add_argument('--preset', choices=list(PRESETS), default='v5')
+ap.add_argument('--algos', nargs='+', default=['ddqn', 'ppo', 'qlearning'], choices=['ddqn', 'ppo', 'qlearning'])
+ap.add_argument('--episodes', type=int, default=370, help='Same budget for every agent (370 x 128 steps covers the 40000-step epsilon horizon)')
+ap.add_argument('--seeds', nargs='+', help='Training seeds per combination (default: the preset\'s)')
+ap.add_argument('--fedavg-interval', default='1000'); ap.add_argument('--fedavg-scope', default='all', choices=['all', 'hidden'])
+ap.add_argument('--val-episodes', default='2'); ap.add_argument('--parallel', type=int, default=18)
+ap.add_argument('--output', type=Path); ap.add_argument('--rank-only', action='store_true')
+ap.add_argument('--label', default='qos', help='Short description in the folder name grid-<preset>-<label>_<YYYYMMDD-HHMM>')
+args = ap.parse_args()
+P = PRESETS[args.preset]
+GRIDS, SEEDS = P['grids'], args.seeds or P['seeds']
+VAL_LOADS, SELECT, ROBUST, TAU, MARGIN = P['val_loads'], P['select'], P['robust'], P['tau'], P['robust_margin']
+OUT = (args.output or HERE / 'results' / f'grid-{args.preset}-{args.label}_{time.strftime("%Y%m%d-%H%M")}').resolve()
+OUT.mkdir(parents=True, exist_ok=True)
+
+
+def combos(algo):
+    keys = list(GRIDS[algo])
+    for values in itertools.product(*(GRIDS[algo][k] for k in keys)):
+        params = dict(zip(keys, values))
+        yield '-'.join(f'{SHORT[k]}{v}' for k, v in params.items()), params
+
+
+def cli(algo, params):
+    """Trainer arguments for one combination: base + preset fixed values + searched values."""
+    allp = {**P['fixed'][algo], **params}
+    weights = list(CP2_WEIGHTS)
+    if 'w_loss' in allp:
+        weights[2] = allp['w_loss']
+    out = ['--algo', algo, *BASE[algo], '--weights', *weights]
+    for k, v in allp.items():
+        if k != 'w_loss':
+            out += [FLAG[k], v]
+    return out
+
+
+def run(cmd, log):
+    with open(log, 'w') as f:
+        return subprocess.run(cmd, cwd=HERE, stdout=f, stderr=subprocess.STDOUT).returncode
+
+
+def run_dir(algo, name, seed):
+    return OUT / algo / name / f'seed{seed}' if len(SEEDS) > 1 else OUT / algo / name
+
+
+def train(job):
+    algo, name, params, seed = job
+    d = run_dir(algo, name, seed)
+    if (d / 'train' / 'summary.json').exists():
+        return f'{algo}/{name}/seed{seed} already trained'
+    d.mkdir(parents=True, exist_ok=True)
+    t0 = time.time()
+    rc = run([PY, 'train-ddqn-mbs-experiment.py', *COMMON, *cli(algo, params), '--episodes', str(args.episodes), '--load', '0',
+              '--seed', seed, '--fedavg-interval', args.fedavg_interval, '--fedavg-scope', args.fedavg_scope,
+              '--max-wall-seconds', '86400', '--output', str(d / 'train')], d / 'train.stdout')
+    return f'{algo}/{name}/seed{seed} training exit={rc} {int(time.time() - t0)}s'
+
+
+def evaluate(job):
+    target, load = job  # target = a run directory (Path) or 'baseline'
+    out = (OUT / 'baseline' if target == 'baseline' else target) / f'eval-l{load}'
+    if (out / 'summary.json').exists():
+        return None
+    if target == 'baseline':
+        cmd = [PY, 'run-all-active-baseline.py', *COMMON, '--fixed-action', '0']
+    else:
+        cmd = [PY, 'evaluate-ddqn.py', *COMMON, '--checkpoint-dir', str(target / 'train')]
+    # Validation reward is computed with the CP2 weights for every combination (comparable across w_L).
+    rc = run(cmd + ['--episodes', args.val_episodes, '--load', load, '--seed', VAL_SEED, '--output', str(out)], str(out) + '.stdout')
+    return f'{out.relative_to(OUT)} exit={rc}' if rc else None
+
+
+def metrics(d):
+    p = d / 'episodes.csv'
+    if not p.exists():
+        return None
+    rs = list(csv.DictReader(p.open()))
+    seconds = sum(float(r['steps']) for r in rs) * 1e-3  # SBS-seconds
+    deliv = sum(float(r['delivered_packets']) for r in rs)
+    drops = sum(float(r['dropped_packets']) for r in rs)
+    acts = [sum(float(r[k]) for r in rs) for k in ('action_active', 'action_sm1', 'action_sm2', 'action_sm3')]
+    return dict(power=sum(float(r['modeled_energy_j']) for r in rs) / seconds, drop=drops / max(1, drops + deliv),
+                reward=st.mean(float(r['mean_reward']) for r in rs), active=acts[0] / max(1, sum(acts)))
+
+
+def train_tail(d):
+    p = d / 'train' / 'episodes.csv'
+    rs = list(csv.DictReader(p.open())) if p.exists() else []
+    eps = sorted({int(r['episode']) for r in rs})
+    tail = [float(r['mean_reward']) for r in rs if eps and int(r['episode']) >= eps[max(0, len(eps) - 50)]]
+    return st.mean(tail) if tail else float('nan')
+
+
+def rank():
+    base = {l: metrics(OUT / 'baseline' / f'eval-l{l}') for l in VAL_LOADS}
+    if any(v is None for v in base.values()):
+        raise SystemExit('baseline evaluation missing')
+    rows = []
+    for algo in args.algos:
+        for name, params in combos(algo):
+            per_seed = {s: {l: metrics(run_dir(algo, name, s) / f'eval-l{l}') for l in VAL_LOADS} for s in SEEDS}
+            if any(v is None for ms in per_seed.values() for v in ms.values()):
+                continue
+            sel_drops = [ms[l]['drop'] for ms in per_seed.values() for l in SELECT]
+            robust_excess = max(ms[ROBUST]['drop'] - base[ROBUST]['drop'] for ms in per_seed.values())
+            if P['rule'] == 'mean':
+                meets = st.mean(sel_drops) <= TAU
+            else:
+                meets = max(sel_drops) <= TAU
+            robust = robust_excess <= MARGIN
+            power = st.mean(ms[l]['power'] for ms in per_seed.values() for l in SELECT)
+            row = dict(algo=algo, name=name, params=params, feasible=meets and robust, meets_drop=meets, robust=robust,
+                       power_w=power, drop=st.mean(sel_drops), worst_drop=max(sel_drops), robust_excess=robust_excess,
+                       violation=max(0.0, max(sel_drops) - TAU) + max(0.0, robust_excess - MARGIN),
+                       reward=st.mean(ms[l]['reward'] for ms in per_seed.values() for l in SELECT),
+                       train_reward_last50=st.mean(train_tail(run_dir(algo, name, s)) for s in SEEDS))
+            for l in VAL_LOADS:
+                row[f'l{l}_power'] = st.mean(ms[l]['power'] for ms in per_seed.values())
+                row[f'l{l}_drop'] = st.mean(ms[l]['drop'] for ms in per_seed.values())
+                row[f'l{l}_drop_worst'] = max(ms[l]['drop'] for ms in per_seed.values())
+                row[f'l{l}_active'] = st.mean(ms[l]['active'] for ms in per_seed.values())
+            rows.append(row)
+    rows.sort(key=lambda r: (r['algo'], not r['feasible'], r['power_w'] if r['feasible'] else r['violation']))
+    best = {}
+    for algo in args.algos:
+        mine = [r for r in rows if r['algo'] == algo]
+        if mine:
+            pick = next((r for r in mine if r['feasible']), None)
+            rule = 'lowest power among feasible'
+            if pick is None:
+                pick = min(mine, key=lambda r: (r['violation'], r['power_w']))
+                rule = 'no feasible combination: smallest worst-case violation'
+            best[algo] = dict(name=pick['name'], params={**P['fixed'][algo], **pick['params']}, args=cli(algo, pick['params']),
+                              feasible=pick['feasible'], power_w=pick['power_w'], drop=pick['drop'], worst_drop=pick['worst_drop'], rule=rule)
+    (OUT / 'ranking.json').write_text(json.dumps(rows, indent=2))
+    (OUT / 'best.json').write_text(json.dumps(dict(best=best, preset=args.preset, baseline={l: base[l] for l in VAL_LOADS},
+                                                   seeds=SEEDS, select_loads=SELECT, robust_load=ROBUST, tau=TAU, robust_margin=MARGIN,
+                                                   rule=P['rule'], episodes=args.episodes, fedavg_interval=args.fedavg_interval,
+                                                   fedavg_scope=args.fedavg_scope, grids=GRIDS, fixed=P['fixed'], base=BASE), indent=2))
+    flat = [{k: (json.dumps(v) if isinstance(v, dict) else v) for k, v in r.items()} for r in rows]
+    if flat:
+        with open(OUT / 'ranking.csv', 'w', newline='') as f:
+            w = csv.DictWriter(f, fieldnames=list(flat[0])); w.writeheader(); w.writerows(flat)
+    every = 'every seed and every load' if P['rule'] != 'mean' else 'on average'
+    lines = [f'Preset {args.preset}: seeds {SEEDS}; feasible = drop <= {TAU:.0%} {every} of {SELECT}, and load-{ROBUST} drop',
+             f'<= always ACTIVE + {MARGIN * 100:.0f} points in every seed; best = lowest mean SBS power among feasible.', '',
+             f"ALWAYS ACTIVE: power {st.mean(base[l]['power'] for l in SELECT):.2f} W, drop {100 * st.mean(base[l]['drop'] for l in SELECT):.1f}%, "
+             f"load-{ROBUST} drop {100 * base[ROBUST]['drop']:.1f}%"]
+    for algo in args.algos:
+        mine = [r for r in rows if r['algo'] == algo]
+        if not mine:
+            continue
+        lines += ['', f'== {algo} ({len(mine)} combinations, fixed {P["fixed"][algo]}) ==',
+                  f"{'#':>2s} {'combination':30s} {'ok':>3s} {'power W':>7s} {'drop%':>6s} {'worst%':>7s} "
+                  + ' '.join(f'{"d" + l:>6s}' for l in SELECT) + f" {'+@' + ROBUST:>7s} {'val rew':>8s}"]
+        for i, r in enumerate(mine, 1):
+            lines.append(f"{i:2d} {r['name']:30s} {'yes' if r['feasible'] else 'no':>3s} {r['power_w']:7.2f} {100 * r['drop']:6.1f} "
+                         f"{100 * r['worst_drop']:7.1f} " + ' '.join(f"{100 * r[f'l{l}_drop_worst']:6.1f}" for l in SELECT)
+                         + f" {100 * r['robust_excess']:+7.1f} {r['reward']:8.3f}")
+        lines.append(f"BEST {algo}: {best[algo]['name']} ({best[algo]['rule']})")
+    lines.append('\nColumns d<load> = worst seed drop % at that load; +@1.5 = worst seed drop above always ACTIVE at load 1.5 (points).')
+    (OUT / 'ranking.txt').write_text('\n'.join(lines) + '\n')
+    print('\n'.join(lines))
+
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    color = {'ddqn': '#1f77b4', 'ppo': '#2ca02c', 'qlearning': '#9467bd'}
+    fig, ax = plt.subplots(figsize=(8.5, 5.5))
+    for algo in args.algos:
+        mine = [r for r in rows if r['algo'] == algo]
+        if not mine:
+            continue
+        ax.scatter([100 * r['worst_drop'] for r in mine], [r['power_w'] for r in mine], color=color[algo], alpha=.75, label=algo,
+                   marker='o', edgecolors=['black' if r['feasible'] else 'none' for r in mine])
+        b = next(r for r in mine if r['name'] == best[algo]['name'])
+        ax.scatter(100 * b['worst_drop'], b['power_w'], color=color[algo], marker='*', s=260, edgecolors='black', zorder=3)
+        ax.annotate(f"{algo}: {b['name']}", (100 * b['worst_drop'], b['power_w']), fontsize=7, xytext=(6, 4), textcoords='offset points')
+    ax.axvline(100 * TAU, ls='--', color='red', lw=1, label=f'drop limit {TAU:.0%}')
+    ax.axhline(st.mean(base[l]['power'] for l in SELECT), ls=':', color='#555555', label='always ACTIVE power')
+    ax.set_xlabel(f'Worst-seed drop rate over validation loads {"/".join(SELECT)} (%)'); ax.set_ylabel('Mean SBS power (W)')
+    ax.set_title(f'Grid search {args.preset}, all agents (star = selected; black edge = feasible)'); ax.grid(alpha=.3); ax.legend(fontsize=8)
+    fig.tight_layout(); fig.savefig(OUT / 'grid_search.png', dpi=150); plt.close(fig)
+
+
+if __name__ == '__main__':
+    if not args.rank_only:
+        jobs = [(a, n, p, s) for a in args.algos for n, p in combos(a) for s in SEEDS]
+        (OUT / 'grid.json').write_text(json.dumps(dict(vars(args), output=str(OUT), seeds=SEEDS, grids={a: GRIDS[a] for a in args.algos},
+                                                       fixed=P['fixed'], base=BASE, val_loads=VAL_LOADS, select=SELECT, tau=TAU,
+                                                       robust_margin=MARGIN, rule=P['rule'], val_seed=VAL_SEED), indent=2, default=str))
+        print(f'grid {args.preset}: {len(jobs)} trainings ({len(jobs) // len(SEEDS)} combinations x {len(SEEDS)} seeds) x {args.episodes} '
+              f'episodes, {args.parallel} in parallel -> {OUT}', flush=True)
+        with ThreadPoolExecutor(args.parallel) as pool:
+            for i, f in enumerate(as_completed([pool.submit(train, j) for j in jobs]), 1):
+                print(f'[{i}/{len(jobs)}] {f.result()} {time.strftime("%H:%M")}', flush=True)
+        ejobs = [(run_dir(a, n, s), l) for a, n, _, s in jobs for l in VAL_LOADS] + [('baseline', l) for l in VAL_LOADS]
+        (OUT / 'baseline').mkdir(exist_ok=True)
+        with ThreadPoolExecutor(args.parallel) as pool:
+            for f in as_completed([pool.submit(evaluate, j) for j in ejobs]):
+                if f.result():
+                    print(f.result(), flush=True)
+    rank()
+    print('GRID DONE', time.strftime('%H:%M:%S'), flush=True)

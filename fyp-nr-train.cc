@@ -13,10 +13,14 @@ int main(int argc,char** argv) {
  std::string diagnosticsPrefix;
  bool diagnosticMcs0=false, mbsOffload=false, diagnosticUngatedSleep=false;
  uint32_t mbsCapacity=100, mbsPacketsPerStep=10;
- std::string lossVariant="resolved";
  bool verifyGymSerialization=false;
+ std::string sbsLoads;
  uint32_t numSbs=7,numUesPerSbs=2,steps=1000,seed=13; double load=1;
- CommandLine cmd; cmd.AddValue("verifyGymSerialization","Compare gym containers against pipe values without TCP",verifyGymSerialization); cmd.AddValue("diagnosticUngatedSleep","Diagnostic-only legacy user-plane sleep behavior",diagnosticUngatedSleep); cmd.AddValue("mbsOffload","Experimental dual-interface MBS NR fallback",mbsOffload); cmd.AddValue("mbsCapacity","MBS admitted outstanding packet limit",mbsCapacity); cmd.AddValue("mbsPacketsPerStep","MBS application send budget per 1 ms",mbsPacketsPerStep); cmd.AddValue("lossVariant","resolved or cp2 loss denominator",lossVariant); cmd.AddValue("openGymPort","Optional ns3-gym port (0 uses stdio)",openGymPort); cmd.AddValue("numSbs","SBS count",numSbs); cmd.AddValue("uesPerSbs","UEs per SBS",numUesPerSbs); cmd.AddValue("steps","control steps",steps); cmd.AddValue("seed","seed",seed); cmd.AddValue("load","offered load",load); cmd.AddValue("diagnosticsPrefix","Optional CSV diagnostic prefix (empty disables)",diagnosticsPrefix); cmd.AddValue("diagnosticMcs0","Diagnostic-only MCS-0 control; requires diagnosticsPrefix",diagnosticMcs0); cmd.Parse(argc,argv);
+ // The 10 KB ns-3 default RLC buffer (about 8 packets) tail-drops the backlog an SBS releases
+ // on wake-up; use 1 MB. Still overridable, e.g. --ns3::LteRlcUm::MaxTxBufferSize=10240.
+ Config::SetDefault("ns3::LteRlcUm::MaxTxBufferSize",UintegerValue(1024*1024));
+ Config::SetDefault("ns3::LteRlcAm::MaxTxBufferSize",UintegerValue(1024*1024));
+ CommandLine cmd; cmd.AddValue("verifyGymSerialization","Compare gym containers against pipe values without TCP",verifyGymSerialization); cmd.AddValue("diagnosticUngatedSleep","Diagnostic-only legacy user-plane sleep behavior",diagnosticUngatedSleep); cmd.AddValue("mbsOffload","Experimental dual-interface MBS NR fallback",mbsOffload); cmd.AddValue("mbsCapacity","MBS admitted outstanding packet limit",mbsCapacity); cmd.AddValue("mbsPacketsPerStep","MBS application send budget per 1 ms",mbsPacketsPerStep); cmd.AddValue("openGymPort","Optional ns3-gym port (0 uses stdio)",openGymPort); cmd.AddValue("numSbs","SBS count",numSbs); cmd.AddValue("uesPerSbs","UEs per SBS",numUesPerSbs); cmd.AddValue("steps","control steps",steps); cmd.AddValue("seed","seed",seed); cmd.AddValue("load","offered load",load); cmd.AddValue("sbsLoads","Optional comma-separated load factor per SBS (overrides load*(0.7+0.1 i))",sbsLoads); cmd.AddValue("diagnosticsPrefix","Optional CSV diagnostic prefix (empty disables)",diagnosticsPrefix); cmd.AddValue("diagnosticMcs0","Diagnostic-only MCS-0 control; requires diagnosticsPrefix",diagnosticMcs0); cmd.Parse(argc,argv);
  NS_ABORT_MSG_IF(numSbs==0||numSbs>7||numUesPerSbs==0||steps==0||load<=0,"invalid configuration");
  NS_ABORT_MSG_IF(diagnosticUngatedSleep&&diagnosticsPrefix.empty(),"Ungated sleep control requires diagnosticsPrefix");
  NS_ABORT_MSG_IF(mbsOffload && (!mbsCapacity||!mbsPacketsPerStep),"MBS capacity and budget must be positive");
@@ -349,11 +353,16 @@ int main(int argc,char** argv) {
     for (uint32_t i=0;i<numUes;i++) nrHelper->AttachToEnb(ueNetDev.Get(i),gnbNetDev.Get(i/numUesPerSbs+1));
     if(mbsOffload) for(uint32_t i=0;i<numUes;i++) nrHelper->AttachToEnb(mbsUeNetDev.Get(i),gnbNetDev.Get(0));
     fyp::NrTrainingController controller(numSbs,numUesPerSbs,steps,load);
+    if(!sbsLoads.empty()) {
+        std::vector<double> loads; std::stringstream ss(sbsLoads); std::string item;
+        while(std::getline(ss,item,',')) loads.push_back(std::stod(item));
+        controller.SetSbsLoads(loads);
+    }
     if(openGymPort)controller.ConfigureGym(openGymPort);
     if(!diagnosticsPrefix.empty())controller.ConfigureDiagnostics(diagnosticsPrefix);
     controller.SetVerifyGymSerialization(verifyGymSerialization);
     controller.SetDiagnosticUngatedSleep(diagnosticUngatedSleep);
-    controller.ConfigureService(mbsOffload,mbsCapacity,mbsPacketsPerStep,lossVariant);
+    controller.ConfigureService(mbsOffload,mbsCapacity,mbsPacketsPerStep);
     controller.Setup(remoteHost,ueNodes,ueIpIface,gnbNetDev,mbsUeIps);
     if(mbsOffload) for(uint32_t i=0;i<numUes;i++) {
         auto uePhy=nrHelper->GetUePhy(mbsUeNetDev.Get(i),0);

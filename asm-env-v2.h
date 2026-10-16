@@ -44,7 +44,16 @@ enum class TransitionPhase : uint32_t
     WAKING = 2
 };
 static constexpr uint32_t NUM_MODES = 4;
-static constexpr uint32_t STATE_DIM = 7;
+// CP2 section 3.4.1 state layout: seven variables, with the operating mode
+// one-hot encoded over four values, giving ten network inputs.
+static constexpr uint32_t STATE_TRAFFIC = 0;
+static constexpr uint32_t STATE_BUFFER = 1;
+static constexpr uint32_t STATE_SINR = 2;
+static constexpr uint32_t STATE_MODE = 3; // 3..6 = ACTIVE, SM1, SM2, SM3
+static constexpr uint32_t STATE_DWELL = 7;
+static constexpr uint32_t STATE_TRANSITION = 8;
+static constexpr uint32_t STATE_MBS_FREE = 9;
+static constexpr uint32_t STATE_DIM = 10;
 // Power model from the current proposal.
 static constexpr double POWER_ACTIVE_FULL = 22.70;
 static constexpr double POWER_ACTIVE_IDLE = 11.70;
@@ -69,9 +78,6 @@ static constexpr double MIN_DWELL_TIME[NUM_MODES] = {
     1.0e-3,
     10.0e-3
 };
-// Common reference for the remaining dwell-time state.
-// Preserves the relative durations of SM1, SM2 and SM3.
-static constexpr double MAX_DWELL_TIME = 10.0e-3;
 static constexpr double WAKE_TIME[NUM_MODES] = {
     0.0,
     35.5e-6,
@@ -79,15 +85,6 @@ static constexpr double WAKE_TIME[NUM_MODES] = {
     5.0e-3
 };
 
-// CORRECTION 1
-// Longest SINGLE transition in the model (SM3 deactivate = SM3 wake = 5 ms).
-//
-// An SBS is only ever inside one transition at a time: it is either
-// deactivating or waking, never both. Normalising by DEACT + WAKE (10 ms)
-// would mean the remaining-transition feature could never exceed 0.5, so half
-// the range of state variable 6 would be unreachable.
-static constexpr double MAX_SINGLE_TRANSITION =
-    (DEACT_TIME[3] > WAKE_TIME[3]) ? DEACT_TIME[3] : WAKE_TIME[3];
 inline double Clamp01(double value)
 {
     return std::max(0.0, std::min(1.0, value));
@@ -348,16 +345,25 @@ class AsmEnvironment
         double arrivalsPerSbsAtLoad1 = 6.0;
         double loadScale = 1.0;
         // Queue / QoS
-        uint32_t qMax = 50;
-        double dMaxSeconds = 50e-3;
-        uint32_t packetSizeBytes = 1200; // temporary V1 throughput conversion
+        uint32_t qMax = 100; // CP2 Q_i^max: SBS local buffer capacity
+        double dMaxSeconds = 50e-3; // CP2 D_max; value not given in CP2
+        uint32_t packetSizeBytes = 1200; // CP2 B_pkt
         // Environment step
-        double stepSeconds = 1e-3;
-        // Reward weights
-        double trafficReference = 15.0;
-        double emaAlpha = 0.1;
-        double throughputReferenceBps = 96e6; // explicit modeled reference
+        double stepSeconds = 1e-3; // CP2 1 ms control interval
+        // State references (CP2 section 3.4.1)
+        double trafficReference = 15.0; // CP2 lambda_i^max; value not given in CP2
+        double emaAlpha = 0.3; // CP2 alpha_EMA
+        // CP2 gamma_min/gamma_max (values not given in CP2): measured SBS-average
+        // SINR in the NR scenario spans 40.8-78.2 dB (results/calibration-20261014).
+        double sinrMinDb = 40.0;
+        double sinrMaxDb = 80.0;
+        // Reward references (CP2 Table 5)
+        double activeReferencePowerW = POWER_ACTIVE_FULL; // CP2 P_i^active
+        // CP2 R_i^ref (value not given in CP2): measured saturated SBS throughput,
+        // 2 UEs per SBS, all ACTIVE (results/calibration-20261014).
+        double throughputReferenceMbps = 75.0;
         double transitionPowerW = POWER_ACTIVE_IDLE; // DOCX unspecified
+        // Reward weights (CP2 section 3.4.5 gives no values)
         double wEnergy = 1.0;
         double wService = 1.0;
         double wLoss = 3.0;
@@ -368,7 +374,8 @@ class AsmEnvironment
         : m_config(config),
           m_mbs(config.numSbs)
     {
-        NS_ABORT_MSG_IF(m_config.trafficReference <= 0 || m_config.throughputReferenceBps <= 0, "references must be positive");
+        NS_ABORT_MSG_IF(m_config.trafficReference <= 0 || m_config.throughputReferenceMbps <= 0 || m_config.activeReferencePowerW <= 0, "references must be positive");
+        NS_ABORT_MSG_IF(m_config.sinrMaxDb <= m_config.sinrMinDb, "SINR reference bounds must be increasing");
         NS_ABORT_MSG_IF(m_config.numSbs == 0, "numSbs must be positive");
         NS_ABORT_MSG_IF(m_config.uesPerSbs == 0, "uesPerSbs must be positive");
         NS_ABORT_MSG_IF(m_config.qMax == 0, "qMax must be positive");
@@ -380,7 +387,9 @@ class AsmEnvironment
         {
             m_sbs.emplace_back(i);
         }
-        m_rng = ns3::CreateObject<ns3::UniformRandomVariable>();
+        // The MBS has its full per-interval capacity free before the first step.
+        m_mbs.StartNewStep(m_config.mbsCapacityPerStep);
+        m_rng =ns3::CreateObject<ns3::UniformRandomVariable>();
         m_destinationRng = ns3::CreateObject<ns3::UniformRandomVariable>();
     }
 
@@ -505,103 +514,64 @@ class AsmEnvironment
     }
 
     // ------------------------------------------------------------------------
-    // 7-STATE OBSERVATION FOR ONE SBS
+    // CP2 STATE FOR ONE SBS (section 3.4.1)
+    // s_i(t) = [traffic, buffer, SINR, one-hot mode (4), dwell, transition, MBS free]
     // ------------------------------------------------------------------------
     std::vector<float> State(uint32_t sbsId) const
     {
         const SmallCell& sbs = m_sbs.at(sbsId);
-        std::vector<float> state;
-        state.reserve(STATE_DIM);
-        // 1. Estimated traffic demand
-        const double trafficNorm =
-            Clamp01(sbs.estimatedTraffic / m_config.trafficReference);
-        // 2. Buffer occupancy
-        const double bufferNorm =
-            Clamp01(
-                static_cast<double>(OwnedBacklog(sbsId)) /
-                static_cast<double>(m_config.qMax));
-        // 3. SINR
-        // Temporary V1 normalization. Later use radio-measured SINR.
-        const double sinrMinDb = -10.0;
-        const double sinrMaxDb = 30.0;
-        const double sinrNorm =
-            Clamp01(
-                (sbs.sinrDb - sinrMinDb) /
-                (sinrMaxDb - sinrMinDb));
-        // 4-7. Current operating mode using one-hot encoding.
-        // Example: SM2 = [0, 0, 1, 0].
-        const uint32_t currentMode =
-            static_cast<uint32_t>(sbs.m_mode);
-        // 5. Remaining minimum dwell time
-        double dwellNorm = 0.0;
-        const uint32_t modeIndex =
-            static_cast<uint32_t>(sbs.m_mode);
-        if (sbs.m_mode != SbsMode::ACTIVE &&
-            sbs.m_dwellEnd > m_now &&
-            MIN_DWELL_TIME[modeIndex] > 0.0)
-        {
-            dwellNorm =
-                (sbs.m_dwellEnd - m_now) /
-                MAX_DWELL_TIME;
-        }
-
-        // 6. Remaining transition time
-        //    CORRECTION 1: normalised by the longest SINGLE transition (5 ms),
-        //    not by DEACT + WAKE.
-        double transitionNorm = 0.0;
-        if (sbs.m_phase != TransitionPhase::STEADY &&
-            sbs.m_transitionEnd > m_now)
-        {
-            transitionNorm =
-                (sbs.m_transitionEnd - m_now) /
-                MAX_SINGLE_TRANSITION;
-        }
-
-        // 7. Available MBS service capacity
-        const double mbsFree =
-            m_mbs.FreeCapacityNormalized();
-        // 1. Estimated traffic
-        state.push_back(static_cast<float>(trafficNorm));
-
-        // 2. Total owned backlog
-        state.push_back(static_cast<float>(bufferNorm));
-
-        // 3. Downlink SINR (temporary placeholder)
-        state.push_back(static_cast<float>(sinrNorm));
-
-        state.push_back(static_cast<float>(currentMode) / 3.0f);
-
-        // 8. Remaining minimum dwell time
-        state.push_back(static_cast<float>(Clamp01(dwellNorm)));
-
-        // 9. Remaining transition time
-        state.push_back(static_cast<float>(Clamp01(transitionNorm)));
-
-        // 10. Available MBS service capacity
-        state.push_back(static_cast<float>(mbsFree));
-
+        std::vector<float> state(STATE_DIM, 0.0f);
+        state[STATE_TRAFFIC] = static_cast<float>(
+            formula::traffic(sbs.estimatedTraffic, m_config.trafficReference));
+        // Packets held in the MBS queue are excluded from the SBS buffer.
+        state[STATE_BUFFER] = static_cast<float>(
+            formula::buffer(sbs.QueueSize(), m_config.qMax));
+        // Logical backend: placeholder SBS-level SINR, already an average.
+        state[STATE_SINR] = static_cast<float>(
+            formula::sinr(std::pow(10.0, sbs.sinrDb / 10.0), m_config.sinrMinDb, m_config.sinrMaxDb));
+        state[STATE_MODE + static_cast<uint32_t>(sbs.m_mode)] = 1.0f;
+        state[STATE_DWELL] = static_cast<float>(
+            formula::remaining(RemainingDwellSeconds(sbsId), MIN_DWELL_TIME[static_cast<uint32_t>(sbs.m_mode)]));
+        state[STATE_TRANSITION] = static_cast<float>(
+            formula::remaining(RemainingTransitionSeconds(sbsId), sbs.IsTransitioning() ? sbs.physicalTransitionDuration : 0.0));
+        state[STATE_MBS_FREE] = static_cast<float>(
+            formula::mbsFree(m_mbs.MaxCapacity(), m_mbs.UsedCapacity()));
         return state;
+    }
+    // Remaining minimum dwell in the current sleep mode, in seconds.
+    double RemainingDwellSeconds(uint32_t sbsId) const
+    {
+        const SmallCell& sbs = m_sbs.at(sbsId);
+        return sbs.m_mode != SbsMode::ACTIVE && !sbs.IsTransitioning()
+                   ? std::max(0.0, sbs.m_dwellEnd - m_now)
+                   : 0.0;
+    }
+    // Remaining time of the ongoing physical transition, in seconds.
+    double RemainingTransitionSeconds(uint32_t sbsId) const
+    {
+        const SmallCell& sbs = m_sbs.at(sbsId);
+        return sbs.IsTransitioning() ? std::max(0.0, sbs.m_transitionEnd - m_now) : 0.0;
     }
 
     // ------------------------------------------------------------------------
-    // REWARD FOR ONE SBS
+    // CP2 REWARD TERMS FOR ONE SBS (Table 5)
     // ------------------------------------------------------------------------
     struct RewardTerms { double energy, throughput, loss, delay, switching; };
     RewardTerms RewardComponents(uint32_t sbsId) const
     {
         const auto& sbs = m_sbs.at(sbsId);
+        // Waiting packets are SBS-owned packets in either the SBS or the MBS queue.
         double waitingAge = 0.0;
         for (const auto& packet : sbs.m_queue)
             waitingAge += std::max(0.0, m_now - packet.arrivalTime);
         for (const auto& packet : m_mbs.Queue(sbsId))
             waitingAge += std::max(0.0, m_now - packet.arrivalTime);
-        const double count = sbs.delayCount + OwnedBacklog(sbsId);
         return {
-            formula::energy(sbs.powerW),
-            formula::throughput(ThroughputMbps(sbsId) * 1e6 * m_config.stepSeconds, m_config.stepSeconds, m_config.throughputReferenceBps),
-            formula::loss(sbs.TotalDropped(), sbs.queueStart, sbs.arrivals),
-            formula::delay(sbs.delaySum, waitingAge, sbs.delayCount, count - sbs.delayCount, m_config.dMaxSeconds),
-            formula::switching(sbs.m_mode != sbs.previousMode, sbs.physicalTransitionDuration)
+            formula::energy(sbs.powerW, m_config.activeReferencePowerW),
+            formula::throughput(sbs.TotalServed(), m_config.packetSizeBytes, m_config.stepSeconds, m_config.throughputReferenceMbps),
+            formula::loss(sbs.TotalDropped(), sbs.TotalServed()),
+            formula::delay(sbs.delaySum, waitingAge, sbs.delayCount, OwnedBacklog(sbsId), m_config.dMaxSeconds),
+            formula::switching(sbs.switchAcceptedThisStep)
         };
     }
     double Reward(uint32_t sbsId) const
@@ -635,14 +605,10 @@ class AsmEnvironment
         return m_mbs.FreeCapacityNormalized();
     }
 
-    // Temporary V1 logical throughput. Later replace with radio-delivered bits.
+    // Logical throughput of SBS-owned packets served by the SBS or the MBS.
     double ThroughputMbps(uint32_t sbsId) const
     {
-        const SmallCell& sbs = m_sbs.at(sbsId);
-        const double deliveredBits =
-            static_cast<double>(sbs.TotalServed()) *
-            static_cast<double>(m_config.packetSizeBytes) * 8.0;
-        return deliveredBits / m_config.stepSeconds / 1e6;
+        return formula::throughputMbps(m_sbs.at(sbsId).TotalServed(), m_config.packetSizeBytes, m_config.stepSeconds);
     }
     const Config& GetConfig() const
     {

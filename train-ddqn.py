@@ -85,14 +85,14 @@ def main():
     random.seed(args.seed); np.random.seed(args.seed); torch.manual_seed(args.seed); torch.set_num_threads(1)
     agents=[ddqn.DDQNAgent() for _ in range(args.agents)]
     initial=[torch.cat([p.detach().flatten() for p in a.online_network.parameters()]).clone() for a in agents]
-    cfg=vars(args).copy(); cfg['output']=str(out); cfg.update(traffic_reference_packets=15,ema_alpha=.1,throughput_reference_bps=96e6,max_delay_s=.05,queue_capacity_packets=50,interval_s=.001,transition_power_w=11.7,sinr_normalization='engineering clip((dB+10)/40,0,1); missing DOCX specification',mbs_free_capacity='unmeasured 1.0 for NR no-offload scenario',input_dim=7,output_dim=4,gamma=.95,batch_size=64,replay_capacity=10000,target_sync=200,hidden=[64,64],transport='ns3-gym' if args.transport=='gym' else 'live ns-3 stdio',torch_version=str(torch.__version__))
+    cfg=vars(args).copy(); cfg['output']=str(out); cfg.update(traffic_reference_packets=15,ema_alpha=.3,throughput_reference_mbps=75,max_delay_s=.05,queue_capacity_packets=100,interval_s=.001,transition_power_w=11.7,sinr_normalization='CP2: mean linear SINR over SBS UEs -> dB -> clip((dB-gamma_min)/(gamma_max-gamma_min)); gamma_min=40, gamma_max=80 dB measured (CP2 gives none)',mbs_free_capacity='CP2: max(0,C_max-C_used)/C_max per interval; 0 without MBS offload',state_layout='traffic,buffer,sinr,one-hot ACTIVE/SM1/SM2/SM3,dwell,transition,mbs_free',reward_terms='CP2 Table 5: E=(P_active-P)/P_active with P_active=22.7W; R=min(1,Mbps/R_ref); L=drops/max(1,served+drops); D=min(1,mean delay/D_max); C=1 if a transition is initiated',input_dim=ddqn.STATE_DIM,output_dim=4,gamma=.95,batch_size=64,replay_capacity=ddqn.REPLAY_CAPACITY,target_sync=200,hidden=[64,64],transport='ns3-gym' if args.transport=='gym' else 'live ns-3 stdio',torch_version=str(torch.__version__))
     (out/'config.json').write_text(json.dumps(cfg,indent=2))
-    fields=['episode','step','global_step','agent','action','reward','energy','throughput','loss_component','delay','switching','epsilon','loss','replay_size','optimizer_updates','sinr_db','sinr_samples','delivered_packets','arrivals','drops','waiting','power_w','queue_start','delivered_delay_sum_s','waiting_age_sum_s','transition_s','mode_changed','transition_duration_s']
-    stepfile=(out/'steps.csv').open('w'); writer=csv.DictWriter(stepfile,fieldnames=fields); writer.writeheader()
+    fields=['episode','step','global_step','agent','action','reward','energy','throughput','loss_component','delay','switching','epsilon','loss','replay_size','optimizer_updates','sinr_db','sinr_samples','delivered_packets','arrivals','drops','waiting','power_w','queue_start','delivered_delay_sum_s','waiting_age_sum_s','transition_s','sbs_buffer','switch_initiated']
+    stepfile=(out/'steps.csv').open('w'); writer=csv.DictWriter(stepfile,fieldnames=fields,extrasaction='ignore'); writer.writeheader()
     aggfile=(out/'fedavg.jsonl').open('w')
     transitions=(out/'transitions.jsonl').open('w')
     episode_fields=['episode','seed','load','agent','steps','mean_reward','mean_ddqn_loss','epsilon_start','epsilon_end','modeled_energy_j','delivered_packets','throughput_mbps','dropped_packets','packet_loss_fraction','mean_delivered_delay_ms','action_active','action_sm1','action_sm2','action_sm3','optimizer_updates_start','optimizer_updates_end','replay_start','replay_end']
-    episode_file=(out/'episodes.csv').open('w');episode_writer=csv.DictWriter(episode_file,fieldnames=episode_fields);episode_writer.writeheader()
+    episode_file=(out/'episodes.csv').open('w');episode_writer=csv.DictWriter(episode_file,fieldnames=episode_fields,extrasaction='ignore');episode_writer.writeheader()
     persistence_file=(out/'episode-persistence.jsonl').open('w')
     previous_end=None
     global_step=0; summary=[]; started=time.monotonic(); proc=None; gymenv=None; error=None
@@ -132,7 +132,7 @@ def main():
           epsilon_start=[max(.05,1-.95*min(global_step,args.epsilon_horizon)/args.epsilon_horizon)]*args.agents
           for step in range(args.steps):
             if time.monotonic()-started>args.max_wall_seconds: raise TimeoutError('training wall budget reached')
-            states=np.asarray(obs['state']).reshape(args.sbs,7); masks=np.asarray(obs['mask']).reshape(args.sbs,4)
+            states=np.asarray(obs['state']).reshape(args.sbs,ddqn.STATE_DIM); masks=np.asarray(obs['mask']).reshape(args.sbs,4)
             if not np.isfinite(states).all() or np.any(states<0) or np.any(states>1): raise ValueError('state bounds')
             actions=[0]*args.sbs
             for i,a in enumerate(agents):
@@ -145,7 +145,7 @@ def main():
             else:
               proc.stdin.write(' '.join(map(str,actions))+'\n'); proc.stdin.flush()
               nxt=read_observation(proc,log,args.timeout)
-            ns=np.asarray(nxt['state']).reshape(args.sbs,7); nm=np.asarray(nxt['mask']).reshape(args.sbs,4)
+            ns=np.asarray(nxt['state']).reshape(args.sbs,ddqn.STATE_DIM); nm=np.asarray(nxt['mask']).reshape(args.sbs,4)
             if not np.isfinite(ns).all() or np.any(ns<0) or np.any(ns>1): raise ValueError('next state bounds')
             totals=nxt['totals']
             if totals['generated']!=totals['delivered']+totals['dropped']+totals['waiting']: raise ValueError('packet accounting mismatch')

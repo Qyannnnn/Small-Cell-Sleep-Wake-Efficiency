@@ -11,14 +11,17 @@ import torch.optim as optim
 # FYP DDQN configuration
 # ============================================================
 
-STATE_DIM = 7
+# CP2 section 3.4.1 state, with the operating mode one-hot encoded:
+# [traffic, buffer, SINR, ACTIVE, SM1, SM2, SM3, dwell, transition, MBS free]
+STATE_DIM = 10
+STATE_TRANSITION = 8
 ACTION_DIM = 4
 
 # Initial training hyperparameters (to be tuned later).
 LEARNING_RATE = 1e-3
 GAMMA = 0.95
 BATCH_SIZE = 64
-REPLAY_CAPACITY = 10_000
+REPLAY_CAPACITY = 25_000  # smallest value in the CP2 grid (Algorithm 3)
 EPSILON_START = 1.0
 EPSILON_MIN = 0.05
 EPSILON_DECAY = 0.995
@@ -32,14 +35,14 @@ TARGET_UPDATE_INTERVAL = 200
 
 
 class QNetwork(nn.Module):
-    def __init__(self, state_dim=STATE_DIM, action_dim=ACTION_DIM):
+    def __init__(self, state_dim=STATE_DIM, action_dim=ACTION_DIM, hidden=(64, 64)):
         super().__init__()
         self.network = nn.Sequential(
-            nn.Linear(state_dim, 64),
+            nn.Linear(state_dim, hidden[0]),
             nn.ReLU(),
-            nn.Linear(64, 64),
+            nn.Linear(hidden[0], hidden[1]),
             nn.ReLU(),
-            nn.Linear(64, action_dim)
+            nn.Linear(hidden[1], action_dim)
         )
 
     def forward(self, state):
@@ -99,9 +102,14 @@ class DDQNAgent:
         epsilon_start=EPSILON_START,
         epsilon_min=EPSILON_MIN,
         epsilon_decay=EPSILON_DECAY,
-        target_update_interval=TARGET_UPDATE_INTERVAL
+        target_update_interval=TARGET_UPDATE_INTERVAL,
+        explore_active_prob=0.0,
+        hidden=(64, 64)
     ):
         self.state_dim = state_dim
+        # Probability that an exploratory action is ACTIVE (when feasible)
+        # instead of a uniform feasible action. 0 gives plain epsilon-greedy.
+        self.explore_active_prob = explore_active_prob
         self.action_dim = action_dim
         self.gamma = gamma
         self.batch_size = batch_size
@@ -113,8 +121,8 @@ class DDQNAgent:
         self.target_update_interval = target_update_interval
         self.training_steps = 0
 
-        self.online_network = QNetwork(state_dim, action_dim)
-        self.target_network = QNetwork(state_dim, action_dim)
+        self.online_network = QNetwork(state_dim, action_dim, hidden)
+        self.target_network = QNetwork(state_dim, action_dim, hidden)
         self.target_network.load_state_dict(self.online_network.state_dict())
         self.target_network.eval()
 
@@ -146,8 +154,12 @@ class DDQNAgent:
         if len(feasible_actions) == 0:
             raise ValueError("Action mask contains no feasible action.")
 
-        # Epsilon exploration, restricted to feasible actions.
+        # Epsilon exploration, restricted to feasible actions. Random sleep
+        # actions lock the SBS for up to 20 ms, so exploration can be biased
+        # toward ACTIVE to also experience sustained service.
         if explore and random.random() < self.epsilon:
+            if action_mask[0] > 0.5 and random.random() < self.explore_active_prob:
+                return 0
             return int(random.choice(feasible_actions.tolist()))
 
         # Greedy selection, also restricted to feasible actions.
@@ -268,7 +280,7 @@ if __name__ == "__main__":
     print("=== QNetwork sanity test ===")
     model = QNetwork()
     example_state = torch.tensor(
-        [[0.038, 0.060, 0.550, 0.000, 0.000, 0.800, 1.000]],
+        [[0.038, 0.060, 0.550, 1, 0, 0, 0, 0.000, 0.800, 1.000]],
         dtype=torch.float32
     )
 
@@ -286,10 +298,10 @@ if __name__ == "__main__":
 
     for i in range(2):
         replay_buffer.store(
-            [0.10 + i * 0.01, 0.20, 0.55, 0, 0, 0, 1],
+            [0.10 + i * 0.01, 0.20, 0.55, 1, 0, 0, 0, 0, 0, 1],
             3,
             0.25,
-            [0.12 + i * 0.01, 0.24, 0.55, 0, 0, 0.8, 1],
+            [0.12 + i * 0.01, 0.24, 0.55, 1, 0, 0, 0, 0, 0.8, 1],
             False,
             [1, 1, 1, 1],
             [0, 0, 0, 1]
@@ -336,7 +348,7 @@ if __name__ == "__main__":
 
 
     print("\n=== Masked action-selection test ===")
-    test_state = [0.20, 0.30, 0.55, 0, 0, 0, 0.80]
+    test_state = [0.20, 0.30, 0.55, 1, 0, 0, 0, 0, 0, 0.80]
 
     transition_mask = [0, 0, 0, 1]
     transition_choices = [
@@ -390,7 +402,7 @@ if __name__ == "__main__":
             (i % 5) / 5.0,
             (i % 4) / 4.0,
             0.55,
-            0.0,
+            1.0, 0.0, 0.0, 0.0,
             0.0,
             0.0,
             1.0
@@ -400,7 +412,7 @@ if __name__ == "__main__":
             ((i + 1) % 5) / 5.0,
             ((i + 1) % 4) / 4.0,
             0.55,
-            0.0,
+            1.0, 0.0, 0.0, 0.0,
             0.0,
             0.8,
             1.0
@@ -520,7 +532,7 @@ if __name__ == "__main__":
     all_actions_feasible = True
 
     state = np.array(
-        [0.20, 0.10, 0.55, 0.00, 0.00, 0.00, 1.00],
+        [0.20, 0.10, 0.55, 1, 0, 0, 0, 0.00, 0.00, 1.00],
         dtype=np.float32
     )
 
@@ -551,7 +563,7 @@ if __name__ == "__main__":
         next_state = state.copy()
         next_state[0] = min(1.0, 0.15 + 0.02 * (step % 10))
         next_state[1] = min(1.0, 0.08 + 0.03 * (step % 8))
-        next_state[5] = 0.8 if next_action_mask[3] == 1 and next_action_mask[0] == 0 else 0.0
+        next_state[STATE_TRANSITION] = 0.8 if next_action_mask[3] == 1 and next_action_mask[0] == 0 else 0.0
 
         # Synthetic reward only for integration testing.
         reward = 0.20 if action == 3 else 0.05

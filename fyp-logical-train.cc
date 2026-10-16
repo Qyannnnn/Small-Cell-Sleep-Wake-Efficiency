@@ -8,7 +8,7 @@ int main(int argc,char** argv) {
  RngSeedManager::SetSeed(seed); fyp::AsmEnvironment::Config cfg; cfg.numSbs=numSbs; cfg.uesPerSbs=uesPerSbs; cfg.loadScale=load; fyp::AsmEnvironment env(cfg);
  for(uint32_t k=0;k<=steps;k++) {
   std::cout<<std::setprecision(12)<<"@FYP {\"done\":"<<(k==steps?"true":"false")<<",\"state\":[";
-  for(uint32_t i=0;i<numSbs;i++) for(uint32_t j=0;j<7;j++) { if(i||j)std::cout<<','; std::cout<<env.State(i)[j]; }
+  for(uint32_t i=0;i<numSbs;i++) for(uint32_t j=0;j<fyp::STATE_DIM;j++) { if(i||j)std::cout<<','; std::cout<<env.State(i)[j]; }
   std::cout<<"],\"mask\":[";
   for(uint32_t i=0;i<numSbs;i++) for(uint32_t j=0;j<4;j++) { if(i||j)std::cout<<','; std::cout<<env.ActionMask(i)[j]; }
   std::cout<<"],\"components\":[";
