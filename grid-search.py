@@ -14,6 +14,7 @@ Presets (the searched values and rules of each grid, kept so every grid stays re
   v4  44 combinations, 1 seed, gamma searched, mean drop <= 5% at 0.3/0.7/1.0, load 1.5 within +5 points
   v5  24 combinations x 2 seeds, gamma fixed 0.99, w_L in {3, 6, 10}, drop <= 2% at 0.1/0.3/0.7/1.0 in
       every seed, load 1.5 within +2 points of always ACTIVE
+  v6ppo  PPO only, w_L in {1, 2} (below the CP2 default 3), otherwise as v5 (run with --algos ppo)
 
 Outputs (OUT): <algo>/<combo>/seed<s>/ runs, ranking.json, ranking.csv, ranking.txt, best.json, grid_search.png.
 best.json is read by run-final-experiment.py --grid-dir.
@@ -46,6 +47,12 @@ PRESETS = {
         fixed={'ddqn': {'gamma': '0.99', 'target_sync': '500'},
                'ppo': {'lr': '0.001', 'gamma': '0.99', 'entropy': '0.01'},
                'qlearning': {'gamma': '0.99', 'epsilon_horizon': '40000'}},
+        seeds=['13', '10013'], val_loads=['0.1', '0.3', '0.7', '1', '1.5'], select=['0.1', '0.3', '0.7', '1'], robust='1.5',
+        tau=0.02, robust_margin=0.02, rule='every-seed-every-load'),
+    # v6ppo: v5 PPO kept every drop <= 1%, so it may be too cautious; same rules, lower drop weights.
+    'v6ppo': dict(
+        grids={'ppo': {'rollout': ['256', '512'], 'w_loss': ['1', '2']}},
+        fixed={'ppo': {'lr': '0.001', 'gamma': '0.99', 'entropy': '0.01'}},
         seeds=['13', '10013'], val_loads=['0.1', '0.3', '0.7', '1', '1.5'], select=['0.1', '0.3', '0.7', '1'], robust='1.5',
         tau=0.02, robust_margin=0.02, rule='every-seed-every-load'),
 }

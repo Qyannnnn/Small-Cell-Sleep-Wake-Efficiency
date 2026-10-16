@@ -1,64 +1,90 @@
-# Energy-Efficient SBS Sleep/Wake Scheduling Using Federated Multi-Agent DDQN
+# DF-DRL-ASM: Energy-Efficient SBS Sleep/Wake Scheduling with Federated Deep RL
 
-Development checkpoint, 12 October 2026. This version is **not fully validated**.
+Final-year project code (CP2). Seven small base stations (SBSs) under one macro base station (MBS) each run a
+reinforcement-learning agent that picks Active or one of three advanced sleep modes (SM1–SM3) every 1 ms.
+The agents share model parameters by federated averaging (FedAvg), coordinated by the MBS. The same framework
+is run with three agents: Double DQN (DDQN, proposed), PPO and tabular Q-learning. They are compared with
+independent (non-federated) DDQN and an always-Active baseline. Testing uses synthetic loads and real Milan traffic.
 
-Architecture: 5G-LENA observations → C++ CP2 state/reward calculations → DDQN sleep/wake actions → optional FedAvg of online network parameters. See `METHODOLOGY_FORMULA_AUDIT.md` and `overnight/rl-environment-audit-20261012/REPORT.md` for exact formula coverage, assumptions and missing inputs.
+## How it works
 
-## Current status
-
-The NR and logical runners, seven-agent trainer, optional FedAvg, formula tests and passive diagnostics are included. `StartingMcsDl=1` is configured before device installation; adaptive MCS remains enabled. Actions are ACTIVE=0, SM1=1, SM2=2, SM3=3. The 50-record limit and 50 ms deadline are unchanged. Existing `@FYP` JSON remains the training interface.
-
-**Known defect:** application-send gating and reduced gNB TxPower do not fully suppress queued NR radio transmissions during modeled sleep. Packets already submitted to the NR stack can start new PHY transmissions and be decoded while the SBS is modeled unavailable. Completed pre-sleep transmissions must be distinguished from these new transmissions. Modeled energy savings do not demonstrate physical radio shutdown. See `overnight/sleep-service-20261012/REPORT.md`. No sleep-service fix is included.
-
-Actual NR MBS offloading and measured MBS available capacity remain incomplete. Logical offloading is not equivalent to NR offloading. Seven-agent training and FedAvg exist, but full end-to-end NR validation is pending. The proposed offloading design is documentation only.
-
-## Installation and build
-
-Use a separate development installation of ns-3.40 with the dependency revisions in `docs/DEPENDENCIES.md`. Place this repository at `scratch/fyp-gym-bridge`. Never apply these instructions to the preserved original installation. From the development ns-3 root:
-
-```bash
-git apply --check scratch/fyp-gym-bridge/patches/0001-fyp-only-scratch.patch
-git apply --check scratch/fyp-gym-bridge/patches/0002-nr-diagnostic-traces.patch
-git apply scratch/fyp-gym-bridge/patches/0001-fyp-only-scratch.patch
-git apply scratch/fyp-gym-bridge/patches/0002-nr-diagnostic-traces.patch
-./ns3 configure --disable-examples --disable-tests --out=build --build-profile=optimized -- -DFYP_ONLY_SCRATCH=ON -DNS3_CCACHE=OFF
-./ns3 build fyp-nr-train fyp-logical-train test-methodology-environment -j 4
+```
+ns-3.40 + 5G-LENA (C++)                              Python
+fyp-nr-train  --@FYP {json} per SBS per 1 ms--->   train-ddqn-mbs-experiment.py
+  NR network, 1 MBS + 7 SBS, 2 UEs each             7 agents (ddqn-agent.py / rl-agents.py)
+  CP2 state (10 inputs), action mask, reward        FedAvg every 1000 steps
+  ASM energy/timing model, MBS offloading   <--action per SBS---
 ```
 
-The patches are already applied in the current codex workspace; do not apply them twice. They add isolated scratch selection and passive NR traces, without scheduler decision changes.
+- **State, mask and reward** follow the CP2 proposal (`methodology-formulas.h`, `asm-env-v2.h`), with reward
+  weights w_E, w_R, w_L, w_D, w_C = 1, 1, 3, 1, 0.2.
+- **Sleep** stops downlink scheduling in the NR MAC scheduler (`patches/0003-nr-sleep-dl-scheduling-gate.patch`).
+  Packets that wait longer than 50 ms are dropped, and traffic of a sleeping SBS is offloaded to the MBS.
+- **Traffic**: Poisson arrivals of 1200-byte packets. Training uses a load drawn from U(0.3, 2.0) per episode.
+  The Milan test sets a per-SBS load from the Telecom Italia trace (`--sbsLoads`).
 
-## Focused checks and bounded runs
+## Files
 
-Install NumPy and PyTorch into your own Python environment. From the development ns-3 root:
+| File | Purpose |
+| --- | --- |
+| `fyp-nr-train.cc`, `nr-training-controller.h`, `asm-env-v2.h`, `methodology-formulas.h`, `mbs-admission-queue.h` | ns-3 simulator side: network, ASM model, CP2 state/reward/mask |
+| `train-ddqn-mbs-experiment.py` | Trainer for all agents (`--algo ddqn\|ppo\|qlearning`), FedAvg (`--fedavg-interval`, 0 = independent) |
+| `ddqn-agent.py`, `rl-agents.py` | DDQN agent; PPO and tabular Q-learning agents |
+| `evaluate-ddqn.py`, `run-all-active-baseline.py` | Greedy evaluation of a trained run; always-Active baseline (synthetic loads or `--trace`) |
+| `grid-search.py` | One grid search for all agents; presets `v4`, `v5`, `v6ppo` record every grid that was run |
+| `run-final-experiment.py` | Train methods × seeds, evaluate, verify, plot, comparison tables, all in one results folder |
+| `prepare-milan.py` | Milan raw files to per-SBS load traces (`traces/milan-loads.csv`, `traces/milan-week.csv`) |
+| `verify-evidence.py` | Recomputes every logged state value and reward term from raw simulator output |
+| `plot-results.py`, `make-comparison-table.py` | Graphs 01–17b and comparison tables of a final run |
+| `tests/` | Formula, environment and agent tests |
+| `patches/` | Changes to ns-3 / 5G-LENA outside this folder |
+
+## Build
+
+Use ns-3.40 with the dependency revisions in `docs/DEPENDENCIES.md`, with this repository at
+`scratch/fyp-gym-bridge`. From the ns-3 root:
 
 ```bash
-mkdir -p scratch/fyp-gym-bridge/outputs
-g++ -std=c++17 scratch/fyp-gym-bridge/test-methodology-formulas.cc -o scratch/fyp-gym-bridge/outputs/test-methodology-formulas
-scratch/fyp-gym-bridge/outputs/test-methodology-formulas
-./ns3 run test-methodology-environment --no-build --cwd scratch/fyp-gym-bridge/outputs
-python3 scratch/fyp-gym-bridge/test-ddqn-methodology.py
-python3 -c 'print("0\n" * 10, end="")' | ./ns3 run 'fyp-nr-train --numSbs=1 --uesPerSbs=20 --steps=10 --seed=13 --load=1' --no-build --cwd scratch/fyp-gym-bridge/outputs
+for p in 0001-fyp-only-scratch 0002-nr-diagnostic-traces 0003-nr-sleep-dl-scheduling-gate; do
+  git apply --check scratch/fyp-gym-bridge/patches/$p.patch && git apply scratch/fyp-gym-bridge/patches/$p.patch
+done
+./ns3 configure --disable-examples --disable-tests --build-profile=optimized -- -DFYP_ONLY_SCRATCH=ON
+./ns3 build fyp-nr-train test-methodology-environment
 ```
 
-A bounded logical seven-agent FedAvg smoke test (not NR validation):
+Python 3 with NumPy, pandas, PyTorch and Matplotlib, in `.venv/` inside this folder.
+
+## Run
 
 ```bash
-python3 scratch/fyp-gym-bridge/train-ddqn.py --backend logical --transport pipe --agents 7 --sbs 7 --ues-per-sbs 2 --steps 20 --episodes 1 --seed 13 --load 0.1 --fedavg-interval 10 --output scratch/fyp-gym-bridge/outputs/logical-smoke
+# 1. Real-traffic trace (Milan files in "MILAN dataset/", not in Git)
+.venv/bin/python prepare-milan.py --days 2013-11-04 2013-11-05 2013-11-06 2013-11-07 2013-11-08 2013-11-09 2013-11-10 \
+    --output traces/milan-week.csv
+# 2. Grid search for all agents (validation loads only, never the test loads or the trace)
+.venv/bin/python grid-search.py --preset v5
+# 3. Final experiment with the grid's choices
+.venv/bin/python run-final-experiment.py --grid-dir results/grid-v5-qos_<time> --trace traces/milan-week.csv \
+    --fedavg-interval 1000 --methods fed-ddqn fed-ppo fed-qlearning ind-ddqn --label 3agents-qos
 ```
 
-Choose a new output directory for each trainer run. These examples are reproduction instructions; the checkpoint preparation itself does not run training.
+Results go to `results/` (not in Git, about 15–30 GB per run): `final-v<N>-<label>_<YYYYMMDD-HHMM>/` with
+`README.txt`, `csv/`, `graphs/`, `verification/`, `training/`, `evaluation/` and `checkpoints/`.
+`results/INDEX.txt` lists every folder and whether it is valid. Runs before the MAC sleep gate (patch 0003) are invalid.
 
-## Reproduce sleep-service diagnostics
+## Main result (final-v5-3agents-qos, 3 seeds)
 
-The saved harness runs bounded one-SBS/20-UE tests and a queue-stressing SM3 sequence:
+| Method | SBS energy saving, loads 0.1–1.0 | Mean drop | Worst drop | Milan SBS saving | Milan drop |
+| --- | --- | --- | --- | --- | --- |
+| Federated DDQN (DF-DRL-ASM) | 47% | 3.6% | 17.8% | 57–62% | 1.7–2.4% |
+| Federated PPO | 31% | 0.2% | 0.8% | 40–44% | 0.4–0.5% |
+| Federated Q-learning | 11% | 2.0% | 9.3% | 5–8% | 0.2% |
+| Independent DDQN | 46% | 1.8% | 4.3% | 56–60% | 1.6–2.1% |
 
-```bash
-python3 scratch/fyp-gym-bridge/overnight/sleep-service-20261012/run.py
-python3 scratch/fyp-gym-bridge/overnight/sleep-service-20261012/analyze.py
-```
+CP2 QoS limit: drop ≤ 5%. Saving is relative to always-Active.
 
-The harness intentionally asserts the workspace path `/home/saman/ns-allinone-3.40/ns-3.40-codex` and expects the optimized binary. It is not portable unchanged and regenerates its case outputs. Review the harness before rerunning. Raw traces/logs are excluded from Git; compact summaries and packet evidence are included. Other dated reports preserve the MCS startup and load diagnostics. Some older scripts and reports reference local paths and excluded raw outputs.
+## Data and limitations
 
-## Repository contents
-
-C++ sources and tests remain at the repository root. `train-ddqn.py` implements live interaction and optional FedAvg; `ddqn-agent.py` implements Double DQN. `patches/` contains only necessary external integration changes. `overnight/` contains explicitly selected reports, harnesses and compact evidence. Historical tracked verification evidence is preserved. Build outputs, virtual environments, raw logs/traces, PCAPs and checkpoints are excluded.
+- Milan data: Telecom Italia Big Data Challenge, "Telecommunications – SMS, Call, Internet – MI", Harvard
+  Dataverse (doi:10.7910/DVN/EGZHFV), ODbL. Only the derived load traces in `traces/` are included.
+- Two UEs per SBS, fixed association and modelled (not measured) power; the MBS power values are placeholders.
+- The CP2 proposal document is not included because it contains personal data.
