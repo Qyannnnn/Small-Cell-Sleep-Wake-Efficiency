@@ -71,16 +71,18 @@ Results go to `results/` (not in Git, about 15–30 GB per run): `final-v<N>-<la
 `README.txt`, `csv/`, `graphs/`, `verification/`, `training/`, `evaluation/` and `checkpoints/`.
 `results/INDEX.txt` lists every folder and whether it is valid. Runs before the MAC sleep gate (patch 0003) are invalid.
 
-## Main result (final-v5-3agents-qos, 3 seeds)
+## Main result (final-v6-5seeds-week, 5 seeds, Milan 4–10 Nov 2013)
 
-| Method | SBS energy saving, loads 0.1–1.0 | Mean drop | Worst drop | Milan SBS saving | Milan drop |
+| Method | SBS energy saving, loads 0.1–1.0 | Mean drop | Worst seed and load | Milan week SBS saving | Milan week drop |
 | --- | --- | --- | --- | --- | --- |
-| Federated DDQN (DF-DRL-ASM) | 47% | 3.6% | 17.8% | 57–62% | 1.7–2.4% |
-| Federated PPO | 31% | 0.2% | 0.8% | 40–44% | 0.4–0.5% |
-| Federated Q-learning | 11% | 2.0% | 9.3% | 5–8% | 0.2% |
-| Independent DDQN | 46% | 1.8% | 4.3% | 56–60% | 1.6–2.1% |
+| Federated DDQN (DF-DRL-ASM) | 46 ± 2% | 3.1% | 17.8% | 58% | 2.0% |
+| Federated PPO | 35 ± 12% | 0.9% | 7.1% | 46% | 0.8% |
+| Federated Q-learning | 7 ± 5% | 1.7% | 9.3% | 5% | 0.2% |
+| Independent DDQN | 47 ± 6% | 2.7% | 17.0% | 60% | 2.3% |
 
-CP2 QoS limit: drop ≤ 5%. Saving is relative to always-Active.
+CP2 QoS limit: drop ≤ 5%. Saving is relative to always-Active; ± is the standard deviation over seeds.
+DDQN saves the most, PPO keeps drop lowest, and federation gives the same average as independent DDQN with about
+three times less spread across training seeds. A lower PPO drop weight (final-v7-ppo-lowwl) gave no extra saving.
 
 ## Data and limitations
 

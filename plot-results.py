@@ -360,7 +360,7 @@ if milan_runs:
                 per_seed = defaultdict(dict)
                 for r in slot_rows:
                     if r['method'] == method and r['day'] == day:
-                        per_seed[r['seed']][r['slot']] = r
+                        per_seed[r['seed']][r['time']] = r  # by clock time: slot numbers depend on which trace file was used
                 if not per_seed:
                     continue
                 first = per_seed[next(iter(per_seed))]
@@ -398,7 +398,7 @@ if milan_runs:
         for j, day in enumerate(days):
             vals = [msum.get((m, day), {}).get(key, (np.nan, 0)) for m in shown]
             ax.bar(np.arange(len(shown)) + j * width, [v[0] * scale for v in vals], width, yerr=[v[1] * scale for v in vals],
-                   capsize=3, label=day, color=[COLOR[m] for m in shown], alpha=1 - .45 * j, edgecolor='black', lw=.5)
+                   capsize=3, label=day, color=[COLOR[m] for m in shown], alpha=1 - .6 * j / max(1, len(days) - 1), edgecolor='black', lw=.5)
         if key == 'drop_rate':
             ax.axhline(5, ls='--', color='red', lw=1)
         ax.set_xticks(np.arange(len(shown)) + width * (len(days) - 1) / 2)
