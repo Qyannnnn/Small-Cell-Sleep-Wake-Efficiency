@@ -15,6 +15,7 @@ Presets (the searched values and rules of each grid, kept so every grid stays re
   v5  24 combinations x 2 seeds, gamma fixed 0.99, w_L in {3, 6, 10}, drop <= 2% at 0.1/0.3/0.7/1.0 in
       every seed, load 1.5 within +2 points of always ACTIVE
   v6ppo  PPO only, w_L in {1, 2} (below the CP2 default 3), otherwise as v5 (run with --algos ppo)
+  v9  8 settings per agent x w_L {3, 6} x 3 seeds, v5 rules; rank each w_L with --only w_loss=<W> (shared reward)
 
 Outputs (OUT): <algo>/<combo>/seed<s>/ runs, ranking.json, ranking.csv, ranking.txt, best.json, grid_search.png.
 best.json is read by run-final-experiment.py --grid-dir.
@@ -23,7 +24,7 @@ Examples:
   python3 grid-search.py --preset v5 --fedavg-interval 1000
   python3 grid-search.py --preset v5 --rank-only --output results/grid-v5-qos_20261016-1200
 """
-import argparse, csv, itertools, json, statistics as st, subprocess, sys, time
+import argparse, csv, itertools, json, os, shutil, statistics as st, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
@@ -55,6 +56,15 @@ PRESETS = {
         fixed={'ppo': {'lr': '0.001', 'gamma': '0.99', 'entropy': '0.01'}},
         seeds=['13', '10013'], val_loads=['0.1', '0.3', '0.7', '1', '1.5'], select=['0.1', '0.3', '0.7', '1'], robust='1.5',
         tau=0.02, robust_margin=0.02, rule='every-seed-every-load'),
+    # v9: equal tuning effort (8 settings per agent), 3 seeds, w_L 3 and 6; rank each w_L separately with --only w_loss=<W>
+    # so every agent shares the same reward. gamma, network size and the ACTIVE warm-up/bias stay shared and fixed.
+    'v9': dict(
+        grids={'ddqn': {'lr': ['0.001', '0.0005'], 'epsilon_horizon': ['20000', '40000'], 'target_sync': ['200', '500'], 'w_loss': ['3', '6']},
+               'ppo': {'lr': ['0.001', '0.0003'], 'rollout': ['256', '512'], 'entropy': ['0.01', '0.001'], 'w_loss': ['3', '6']},
+               'qlearning': {'alpha': ['0.05', '0.1', '0.3', '0.5'], 'epsilon_horizon': ['20000', '40000'], 'w_loss': ['3', '6']}},
+        fixed={'ddqn': {'gamma': '0.99'}, 'ppo': {'gamma': '0.99'}, 'qlearning': {'gamma': '0.99'}},
+        seeds=['13', '10013', '20013'], val_loads=['0.1', '0.3', '0.7', '1', '1.5'], select=['0.1', '0.3', '0.7', '1'], robust='1.5',
+        tau=0.02, robust_margin=0.02, rule='every-seed-every-load'),
 }
 # Grid name -> trainer option ('w_loss' becomes the third reward weight).
 FLAG = {'lr': '--lr', 'alpha': '--lr', 'gamma': '--gamma', 'epsilon_horizon': '--epsilon-horizon', 'target_sync': '--target-sync',
@@ -76,7 +86,13 @@ ap.add_argument('--fedavg-interval', default='1000'); ap.add_argument('--fedavg-
 ap.add_argument('--val-episodes', default='2'); ap.add_argument('--parallel', type=int, default=18)
 ap.add_argument('--output', type=Path); ap.add_argument('--rank-only', action='store_true')
 ap.add_argument('--label', default='qos', help='Short description in the folder name grid-<preset>-<label>_<YYYYMMDD-HHMM>')
+ap.add_argument('--only', nargs='*', default=[], metavar='KEY=VALUE',
+                help='Keep only combinations with these values, e.g. --only w_loss=3 (same reward weight for every agent)')
+ap.add_argument('--reuse-from', nargs='*', type=Path, default=[],
+                help='Earlier grid folders: a run whose train/config.json matches a job exactly (same trainer arguments, seed, '
+                     'episodes, FedAvg) is hard-linked with its validation results instead of retrained')
 args = ap.parse_args()
+ONLY = dict(s.split('=', 1) for s in args.only)
 P = PRESETS[args.preset]
 GRIDS, SEEDS = P['grids'], args.seeds or P['seeds']
 VAL_LOADS, SELECT, ROBUST, TAU, MARGIN = P['val_loads'], P['select'], P['robust'], P['tau'], P['robust_margin']
@@ -88,6 +104,8 @@ def combos(algo):
     keys = list(GRIDS[algo])
     for values in itertools.product(*(GRIDS[algo][k] for k in keys)):
         params = dict(zip(keys, values))
+        if any(k in params and params[k] != v for k, v in ONLY.items()):
+            continue
         yield '-'.join(f'{SHORT[k]}{v}' for k, v in params.items()), params
 
 
@@ -113,11 +131,61 @@ def run_dir(algo, name, seed):
     return OUT / algo / name / f'seed{seed}' if len(SEEDS) > 1 else OUT / algo / name
 
 
+CFG_KEY = {'--algo': 'algo', '--lr': 'lr', '--gamma': 'gamma', '--epsilon-horizon': 'epsilon_horizon', '--target-sync': 'target_sync',
+           '--ppo-rollout': 'ppo_rollout', '--ppo-entropy': 'ppo_entropy', '--batch-size': 'batch_size', '--replay-capacity': 'replay_capacity',
+           '--warmup-active-episodes': 'warmup_active_episodes', '--explore-active-prob': 'explore_active_prob', '--hidden': 'hidden',
+           '--weights': 'weights'}
+_reusable = None
+
+
+def expected_config(algo, params, seed):
+    """The training config.json values a job would produce (only what the job sets explicitly)."""
+    exp, key, toks = {}, None, cli(algo, params)
+    for t in toks:
+        if t.startswith('--'):
+            key = CFG_KEY[t]; exp[key] = []
+        else:
+            exp[key].append(t)
+    exp = {k: (v[0] if k == 'algo' else [float(x) for x in v] if len(v) > 1 else float(v[0])) for k, v in exp.items()}
+    return dict(exp, seed=float(seed), episodes=float(args.episodes), fedavg_interval=float(args.fedavg_interval), fedavg_scope=args.fedavg_scope)
+
+
+def same(cfg, exp):
+    for k, v in exp.items():
+        c = cfg.get(k)
+        if isinstance(v, str):
+            if str(c) != v:
+                return False
+        elif isinstance(v, list):
+            if not isinstance(c, list) or len(c) != len(v) or any(abs(float(a) - b) > 1e-12 for a, b in zip(c, v)):
+                return False
+        elif c is None or isinstance(c, (list, str)) or abs(float(c) - v) > 1e-12:
+            return False
+    return True
+
+
+def find_reusable(algo, params, seed):
+    """An earlier grid run with exactly this job's training config (prefer one with every validation load done;
+    missing validation loads are evaluated afterwards like any other job)."""
+    global _reusable
+    if _reusable is None:
+        _reusable = [(json.loads(p.read_text()), p.parent.parent) for g in args.reuse_from for p in sorted(g.rglob('train/config.json'))]
+    exp = expected_config(algo, params, seed)
+    hits = [d for cfg, d in _reusable if same(cfg, exp) and (d / 'train' / 'summary.json').exists()]
+    hits.sort(key=lambda d: -sum((d / f'eval-l{l}' / 'summary.json').exists() for l in VAL_LOADS))
+    return hits[0] if hits else None
+
+
 def train(job):
     algo, name, params, seed = job
     d = run_dir(algo, name, seed)
     if (d / 'train' / 'summary.json').exists():
         return f'{algo}/{name}/seed{seed} already trained'
+    src = find_reusable(algo, params, seed) if args.reuse_from and not d.exists() else None
+    if src:
+        shutil.copytree(src, d, copy_function=os.link)
+        (d / 'REUSED_FROM.txt').write_text(f'{src}\n')
+        return f'{algo}/{name}/seed{seed} reused (hard link) from {src}'
     d.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
     rc = run([PY, 'train-ddqn-mbs-experiment.py', *COMMON, *cli(algo, params), '--episodes', str(args.episodes), '--load', '0',
@@ -212,7 +280,7 @@ def rank():
         with open(OUT / 'ranking.csv', 'w', newline='') as f:
             w = csv.DictWriter(f, fieldnames=list(flat[0])); w.writeheader(); w.writerows(flat)
     every = 'every seed and every load' if P['rule'] != 'mean' else 'on average'
-    lines = [f'Preset {args.preset}: seeds {SEEDS}; feasible = drop <= {TAU:.0%} {every} of {SELECT}, and load-{ROBUST} drop',
+    lines = ([f'Restricted to {ONLY} for every agent.'] if ONLY else []) + [f'Preset {args.preset}: seeds {SEEDS}; feasible = drop <= {TAU:.0%} {every} of {SELECT}, and load-{ROBUST} drop',
              f'<= always ACTIVE + {MARGIN * 100:.0f} points in every seed; best = lowest mean SBS power among feasible.', '',
              f"ALWAYS ACTIVE: power {st.mean(base[l]['power'] for l in SELECT):.2f} W, drop {100 * st.mean(base[l]['drop'] for l in SELECT):.1f}%, "
              f"load-{ROBUST} drop {100 * base[ROBUST]['drop']:.1f}%"]
