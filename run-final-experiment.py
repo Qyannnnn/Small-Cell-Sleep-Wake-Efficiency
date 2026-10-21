@@ -13,6 +13,8 @@ import argparse, csv, json, os, re, shutil, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
+import code_version
+
 HERE = Path(__file__).resolve().parent
 PY = str(HERE / '.venv/bin/python') if (HERE / '.venv/bin/python').exists() else sys.executable
 COMMON = ['--backend', 'nr', '--agents', '7', '--sbs', '7', '--ues-per-sbs', '2', '--steps', '128', '--mbs-offload']
@@ -61,6 +63,7 @@ else:
     ROOT = (HERE / 'results' / f'final-v{next_version()}-{args.label}_{time.strftime("%Y%m%d-%H%M")}').resolve()
 for sub in ('training', 'evaluation', 'checkpoints', 'csv', 'graphs', 'verification', 'grid'):
     (ROOT / sub).mkdir(parents=True, exist_ok=True)
+code_version.write(ROOT)  # git commit/tag + uncommitted diff of the code that produced this folder
 log = open(ROOT / 'pipeline.log', 'a')
 
 

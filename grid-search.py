@@ -28,6 +28,8 @@ import argparse, csv, itertools, json, os, shutil, statistics as st, subprocess,
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
+import code_version
+
 HERE = Path(__file__).resolve().parent
 PY = str(HERE / '.venv/bin/python') if (HERE / '.venv/bin/python').exists() else sys.executable
 COMMON = ['--backend', 'nr', '--agents', '7', '--sbs', '7', '--ues-per-sbs', '2', '--steps', '128', '--mbs-offload']
@@ -98,6 +100,7 @@ GRIDS, SEEDS = P['grids'], args.seeds or P['seeds']
 VAL_LOADS, SELECT, ROBUST, TAU, MARGIN = P['val_loads'], P['select'], P['robust'], P['tau'], P['robust_margin']
 OUT = (args.output or HERE / 'results' / f'grid-{args.preset}-{args.label}_{time.strftime("%Y%m%d-%H%M")}').resolve()
 OUT.mkdir(parents=True, exist_ok=True)
+code_version.write(OUT)  # git commit/tag + uncommitted diff of the code that produced this folder
 
 
 def combos(algo):
