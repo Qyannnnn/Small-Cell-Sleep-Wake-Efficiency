@@ -31,8 +31,9 @@ fyp-nr-train  --@FYP {json} per SBS per 1 ms--->   train-ddqn-mbs-experiment.py
 | `train-ddqn-mbs-experiment.py` | Trainer for all agents (`--algo ddqn\|ppo\|qlearning`), FedAvg (`--fedavg-interval`, 0 = independent) |
 | `ddqn-agent.py`, `rl-agents.py` | DDQN agent; PPO and tabular Q-learning agents |
 | `evaluate-ddqn.py`, `run-all-active-baseline.py` | Greedy evaluation of a trained run; always-Active baseline (synthetic loads or `--trace`) |
-| `grid-search.py` | One grid search for all agents; presets `v4`, `v5`, `v6ppo` record every grid that was run |
+| `grid-search.py` | One grid search for all agents; presets `v4`, `v5`, `v6ppo`, `v9` record every grid that was run; `--only w_loss=3` ranks one shared reward for every agent |
 | `run-final-experiment.py` | Train methods × seeds, evaluate, verify, plot, comparison tables, all in one results folder |
+| `code_version.py` | Writes the git commit and any uncommitted code diff to `code_version.txt` in every results folder |
 | `prepare-milan.py` | Milan raw files to per-SBS load traces (`traces/milan-loads.csv`, `traces/milan-week.csv`) |
 | `verify-evidence.py` | Recomputes every logged state value and reward term from raw simulator output |
 | `plot-results.py`, `make-comparison-table.py` | Graphs 01–17b and comparison tables of a final run |
@@ -61,28 +62,41 @@ Python 3 with NumPy, pandas, PyTorch and Matplotlib, in `.venv/` inside this fol
 .venv/bin/python prepare-milan.py --days 2013-11-04 2013-11-05 2013-11-06 2013-11-07 2013-11-08 2013-11-09 2013-11-10 \
     --output traces/milan-week.csv
 # 2. Grid search for all agents (validation loads only, never the test loads or the trace)
-.venv/bin/python grid-search.py --preset v5
-# 3. Final experiment with the grid's choices
-.venv/bin/python run-final-experiment.py --grid-dir results/grid-v5-qos_<time> --trace traces/milan-week.csv \
-    --fedavg-interval 1000 --methods fed-ddqn fed-ppo fed-qlearning ind-ddqn --label 3agents-qos
+.venv/bin/python grid-search.py --preset v9 --output results/grid-v9-fair_<time>
+# 3. Rank it with one shared drop weight for every agent, in its own folder (hard links, no copies)
+mkdir results/grid-v9-wl3_<time>
+for a in ddqn ppo qlearning baseline; do cp -al results/grid-v9-fair_<time>/$a results/grid-v9-wl3_<time>/; done
+.venv/bin/python grid-search.py --preset v9 --rank-only --only w_loss=3 --output results/grid-v9-wl3_<time>
+# 4. Final experiment with the grid's choices
+.venv/bin/python run-final-experiment.py --grid-dir results/grid-v9-wl3_<time> --trace traces/milan-week.csv \
+    --seeds 13 10013 20013 30013 40013 --episodes 600 --fedavg-interval 1000 \
+    --methods fed-ddqn fed-ppo fed-qlearning ind-ddqn --label wl3
 ```
 
-Results go to `results/` (not in Git, about 15–30 GB per run): `final-v<N>-<label>_<YYYYMMDD-HHMM>/` with
+The exact commands of each experiment are in `results/pipeline-v*/chain.sh`, and git tags `v5`…`v9` mark the code
+each experiment ran with.
+
+Results go to `results/` (not in Git, about 45 GB of raw logs per final run; `results/compress-raw-logs.py` packs
+them about 12× smaller once a run is checked): `final-v<N>-<label>_<YYYYMMDD-HHMM>/` with
 `README.txt`, `csv/`, `graphs/`, `verification/`, `training/`, `evaluation/` and `checkpoints/`.
 `results/INDEX.txt` lists every folder and whether it is valid. Runs before the MAC sleep gate (patch 0003) are invalid.
 
-## Main result (final-v6-5seeds-week, 5 seeds, Milan 4–10 Nov 2013)
+## Main result (final-v9-wl3, 5 seeds, Milan 4–10 Nov 2013)
+
+Fair comparison: every agent is trained and tested with the same reward (CP2 weights, w_L = 3) and tuned with the
+same grid (8 settings of its own hyperparameters, 3 seeds each). Only the agent differs.
 
 | Method | SBS energy saving, loads 0.1–1.0 | Mean drop | Worst seed and load | Milan week SBS saving | Milan week drop |
 | --- | --- | --- | --- | --- | --- |
-| Federated DDQN (DF-DRL-ASM) | 46 ± 2% | 3.1% | 17.8% | 58% | 2.0% |
-| Federated PPO | 35 ± 12% | 0.9% | 7.1% | 46% | 0.8% |
+| Federated DDQN (DF-DRL-ASM) | 48 ± 2% | 2.7% | 5.1% | 62% | 2.8% |
+| Federated PPO | 28 ± 13% | 0.4% | 1.8% | 38% | 0.7% |
 | Federated Q-learning | 7 ± 5% | 1.7% | 9.3% | 5% | 0.2% |
-| Independent DDQN | 47 ± 6% | 2.7% | 17.0% | 60% | 2.3% |
+| Independent DDQN | 57 ± 6% | 7.8% | 33.6% | 68% | 3.5% |
 
 CP2 QoS limit: drop ≤ 5%. Saving is relative to always-Active; ± is the standard deviation over seeds.
-DDQN saves the most, PPO keeps drop lowest, and federation gives the same average as independent DDQN with about
-three times less spread across training seeds. A lower PPO drop weight (final-v7-ppo-lowwl) gave no extra saving.
+DDQN saves the most and PPO keeps drop lowest. With the same settings, federation keeps every DDQN training run at
+or below 5.1% drop, while two of five independent runs reach 22–34% at loads 0.3–0.5. Repeating everything with
+w_L = 6 for every agent (final-v9-wl6) gives the same ranking.
 
 ## Data and limitations
 
