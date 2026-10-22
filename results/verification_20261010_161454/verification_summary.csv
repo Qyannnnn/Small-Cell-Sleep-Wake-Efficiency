@@ -1,8 +1,0 @@
-test,status,evidence_file,data_rows,details
-A,PASSED,test_A.csv,16,Per-step simulation measurements
-B,PASSED,test_B.csv,22,Per-step simulation measurements
-C,PASSED,test_C.csv,44,Per-step simulation measurements
-D,PASSED,test_D.csv,10,Per-step simulation measurements
-E,PASSED,test_E.csv,1,invariant_checks=900; steps=100
-F,PASSED,test_F.csv,1,conservation_checks=400; steps=200
-G,PASSED,test_G.csv,1,sbs_fifo_records=156; mbs_fifo_records=70; round_robin_checks=69
