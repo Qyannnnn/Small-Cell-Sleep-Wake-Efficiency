@@ -1,0 +1,149 @@
+"""Test every trained model of a final run on N test seeds (supervisor request: evaluation over many test seeds).
+
+Test seed k (k = 0..N-1) is one 128 ms test episode with simulator seed BASE+k and a load L_k drawn once from
+U(LOW, HIGH) (SBS i at L_k*(0.7+0.1 i), the simulator's default split). The test set is written to
+<output>/test-set.csv and the same set is used for every model and for always ACTIVE. Policies are frozen and greedy
+(evaluate-ddqn.py), no training. Seeds BASE.. are not used anywhere in training (13.., 10013..), validation (1000)
+or the earlier tests (90000.., 95000..).
+
+Usage: python3 run-test-seeds.py --final-dir results/final-v9-wl3_<time> [--n 150] [--low 0.1 --high 1.0]
+Output: <output>/evaluation/<method>-seed<s>/, csv/test_seed_metrics.csv (one row per model and test seed),
+csv/test_seed_summary.csv, graphs/21_test_seed_*.png, summary.txt"""
+import argparse, csv, importlib.util, statistics as st, subprocess, sys, time
+from collections import defaultdict
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from pathlib import Path
+import numpy as np
+
+import code_version
+
+HERE = Path(__file__).resolve().parent
+PY = sys.executable
+COMMON = ['--backend', 'nr', '--agents', '7', '--sbs', '7', '--ues-per-sbs', '2', '--steps', '128', '--mbs-offload']
+spec = importlib.util.spec_from_file_location('pem', HERE / 'plot-episode-metrics.py'); pem = importlib.util.module_from_spec(spec)
+sys.modules['pem'] = pem  # so worker processes can find pem.per_episode
+spec.loader.exec_module(pem)
+
+ap = argparse.ArgumentParser()
+ap.add_argument('--final-dir', type=Path, required=True)
+ap.add_argument('--output', type=Path)
+ap.add_argument('--n', type=int, default=150)
+ap.add_argument('--base', type=int, default=91000, help='Simulator seed of test seed 0 (test seed k uses BASE+k)')
+ap.add_argument('--low', type=float, default=0.1); ap.add_argument('--high', type=float, default=1.0)
+ap.add_argument('--parallel', type=int, default=18)
+ap.add_argument('--plots-only', action='store_true')
+args = ap.parse_args()
+FIN = args.final_dir.resolve()
+OUT = (args.output or HERE / 'results' / f'test-seeds-{FIN.name.split("_")[0].replace("final-", "")}_{time.strftime("%Y%m%d-%H%M")}').resolve()
+for sub in ('evaluation', 'csv', 'graphs'):
+    (OUT / sub).mkdir(parents=True, exist_ok=True)
+log = open(OUT / 'pipeline.log', 'a')
+
+
+def say(msg):
+    line = f'[{time.strftime("%H:%M:%S")}] {msg}'
+    print(line, flush=True); log.write(line + '\n'); log.flush()
+
+
+TEST = OUT / 'test-set.csv'
+if not TEST.exists():
+    rng = np.random.default_rng(args.base)
+    with open(TEST, 'w', newline='') as f:
+        w = csv.writer(f); w.writerow(['day', 'slot', 'time', 'mean_load'] + [f'sbs{i}' for i in range(7)] + ['simulator_seed'])
+        for k in range(args.n):
+            L = float(rng.uniform(args.low, args.high))
+            w.writerow(['test', k, f'test seed {k + 1}', repr(L)] + [repr(L * (.7 + .1 * i)) for i in range(7)] + [args.base + k])
+
+runs = [(p.name.rsplit('-seed', 1)[0], p.name.rsplit('-seed', 1)[1], p) for p in sorted((FIN / 'training').glob('*-seed*'))
+        if p.is_dir() and (p / 'summary.json').exists()]
+
+
+def evaluate(job):
+    method, seed, ckpt = job
+    name = f'{method}-seed{seed}' if seed else method
+    out = OUT / 'evaluation' / name
+    if (out / 'summary.json').exists():
+        return f'{name} already done'
+    cmd = [PY, 'run-all-active-baseline.py', *COMMON, '--fixed-action', '0'] if method == 'always-active' else \
+          [PY, 'evaluate-ddqn.py', *COMMON, '--checkpoint-dir', str(ckpt)]
+    t0 = time.time()
+    with open(str(out) + '.stdout', 'w') as f:
+        rc = subprocess.run(cmd + ['--trace', str(TEST), '--seed', str(args.base), '--load', '1', '--max-wall-seconds', '86400',
+                                   '--output', str(out)], cwd=HERE, stdout=f, stderr=subprocess.STDOUT).returncode
+    return f'{name} exit={rc} {int(time.time() - t0)}s'
+
+
+if not args.plots_only:
+    code_version.write(OUT)
+    say(f'{len(runs)} models + always ACTIVE x {args.n} test seeds (sim seeds {args.base}..{args.base + args.n - 1}, load U({args.low}, {args.high})) -> {OUT}')
+    jobs = [('always-active', '', None)] + runs
+    with ThreadPoolExecutor(args.parallel) as ex:
+        for msg in ex.map(evaluate, jobs):
+            say(msg)
+
+# metrics per model and test seed (same definitions as the training graphs)
+done = [(m, s, OUT / 'evaluation' / (f'{m}-seed{s}' if s else m)) for m, s, _ in [('always-active', '', None)] + runs]
+done = [(m, s, d, None) for m, s, d in done if (d / 'summary.json').exists()]
+with ProcessPoolExecutor(min(20, len(done))) as ex:
+    rows = [r for rs in ex.map(pem.per_episode, done) for r in rs]
+loads = {int(r['slot']): float(r['mean_load']) for r in csv.DictReader(open(TEST))}
+for r in rows:
+    r['test_seed'] = r.pop('episode') + 1; r['load'] = loads[r['test_seed'] - 1]
+keys = ['method', 'seed', 'test_seed', 'load'] + [k for k in rows[0] if k not in ('method', 'seed', 'test_seed', 'load')]
+with open(OUT / 'csv' / 'test_seed_metrics.csv', 'w', newline='') as f:
+    w = csv.DictWriter(f, fieldnames=keys); w.writeheader(); w.writerows(rows)
+
+METRICS = [('sinr_db', 'SINR while serving (dB)', 1), ('sbs_power_w', 'SBS power (W)', 2), ('ee_mbit_per_j', 'Energy efficiency (Mbit/J)', 2),
+           ('drop_pct', 'Packet drop (%)', 2), ('reward_cp2', 'Reward (CP2 weights)', 3), ('delay_ms', 'Delay (ms)', 1),
+           ('throughput_mbps_per_sbs', 'Throughput (Mbps per SBS)', 2), ('switches_per_sbs_per_s', 'Switches per SBS per s', 0)]
+by = defaultdict(lambda: defaultdict(dict))  # method -> test seed -> training seed -> row
+for r in rows:
+    by[r['method']][r['test_seed']][r['seed']] = r
+base = {k: v[''] for k, v in by['always-active'].items()}
+summary, txt = [], [f'{args.n} test seeds, load U({args.low}, {args.high}) per test seed; per model and test seed: one 128 ms episode, 7 SBSs.',
+                    'mean over test seeds (of the mean over training seeds); sd_test = spread over test seeds; sd_train = spread of the',
+                    'training-seed means; energy saving = 1 - SBS power / always ACTIVE power on the same test seed.', '']
+for m in pem.LABEL:
+    if m not in by:
+        continue
+    seeds = sorted({s for t in by[m].values() for s in t})
+    line = dict(method=m, models=len(seeds), test_seeds=len(by[m]))
+    for k, _, _ in METRICS:
+        per_test = [np.nanmean([float(by[m][t][s][k]) for s in seeds]) for t in sorted(by[m])]
+        per_train = [np.nanmean([float(by[m][t][s][k]) for t in by[m]]) for s in seeds]
+        line[k] = np.nanmean(per_test); line[k + '_sd_test'] = float(np.nanstd(per_test, ddof=1))
+        line[k + '_sd_train'] = float(np.std(per_train, ddof=1)) if len(per_train) > 1 else 0.0
+    sav = [100 * (1 - np.mean([float(by[m][t][s]['sbs_power_w']) for s in seeds]) / float(base[t]['sbs_power_w'])) for t in sorted(by[m])]
+    line['energy_saving_pct'] = float(np.mean(sav)); line['energy_saving_pct_sd_test'] = float(np.std(sav, ddof=1))
+    worst = [float(by[m][t][s]['drop_pct']) for t in by[m] for s in seeds]
+    line['drop_pct_worst'] = max(worst); line['test_seeds_mean_drop_over_5pct'] = sum(
+        np.mean([float(by[m][t][s]['drop_pct']) for s in seeds]) > 5 for t in by[m])
+    summary.append(line)
+    txt.append(f"{m:14s} saving {line['energy_saving_pct']:5.1f} ± {line['energy_saving_pct_sd_test']:4.1f}%  "
+               f"drop {line['drop_pct']:4.2f} ± {line['drop_pct_sd_test']:4.2f}% (sd over training seeds {line['drop_pct_sd_train']:.2f}; "
+               f"worst single model and test seed {line['drop_pct_worst']:.1f}%; test seeds with mean drop > 5%: {line['test_seeds_mean_drop_over_5pct']})  "
+               f"SINR {line['sinr_db']:.1f} ± {line['sinr_db_sd_test']:.1f} dB  EE {line['ee_mbit_per_j']:.2f} Mbit/J  reward {line['reward_cp2']:.3f} ± {line['reward_cp2_sd_test']:.3f}")
+with open(OUT / 'csv' / 'test_seed_summary.csv', 'w', newline='') as f:
+    w = csv.DictWriter(f, fieldnames=list(summary[0])); w.writeheader(); w.writerows(summary)
+(OUT / 'summary.txt').write_text('\n'.join(txt) + '\n')
+print('\n'.join(txt))
+
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+for k, ylabel, dec in METRICS:
+    fig, ax = plt.subplots(figsize=(11, 4.8))
+    for m in pem.LABEL:
+        if m not in by:
+            continue
+        seeds = sorted({s for t in by[m].values() for s in t})
+        ts = sorted(by[m]); y = [np.nanmean([float(by[m][t][s][k]) for s in seeds]) for t in ts]
+        lab = 'Always ACTIVE' if m == 'always-active' else pem.LABEL[m]
+        ax.plot(ts, y, color=pem.COLOR[m], lw=1.4, ls='--' if m == 'always-active' else '-', marker='.', ms=3,
+                label=f'{lab}: mean {np.nanmean(y):.{dec}f}, sd {np.nanstd(y, ddof=1):.{dec}f}')
+    if k == 'drop_pct':
+        ax.axhline(5, color='red', ls=':', lw=1.2, label='CP2 QoS limit 5%')
+    ax.set_xlabel(f'Test seed index (each a new random traffic pattern, load U({args.low}, {args.high}))'); ax.set_ylabel(ylabel); ax.grid(alpha=.3)
+    ax.set_title(f'{ylabel} over {args.n} test seeds (each point = mean of the 5 trained models; greedy, no training)', fontsize=10)
+    ax.legend(fontsize=8, loc='best'); fig.tight_layout(); fig.savefig(OUT / 'graphs' / f'21_test_seed_{k}.png', dpi=150); plt.close(fig)
+say(f'DONE: {len(rows)} test episodes analysed; summary.txt, csv/, graphs/21_test_seed_*.png')

@@ -33,7 +33,10 @@ fyp-nr-train  --@FYP {json} per SBS per 1 ms--->   train-ddqn-mbs-experiment.py
 | `evaluate-ddqn.py`, `run-all-active-baseline.py` | Greedy evaluation of a trained run; always-Active baseline (synthetic loads or `--trace`) |
 | `grid-search.py` | One grid search for all agents; presets `v4`, `v5`, `v6ppo`, `v9` record every grid that was run; `--only w_loss=3` ranks one shared reward for every agent |
 | `run-final-experiment.py` | Train methods × seeds, evaluate, verify, plot, comparison tables, all in one results folder |
-| `code_version.py` | Writes the git commit and any uncommitted code diff to `code_version.txt` in every results folder |
+| `code_version.py` | Writes the git commit, uncommitted diff (`code_version.txt`) and a copy of the source code (`source-code_<commit>.tar.gz`) into every results folder |
+| `run-training-baseline.py`, `plot-episode-metrics.py` | Always-Active replay of the training episodes; training graphs against episode (each reward term, drop, energy efficiency, SINR) |
+| `run-test-seeds.py` | Tests every trained model on N test seeds (new random traffic each), graphs against test seed index |
+| `pareto-frontier.py` | Pareto frontier of energy saving against packet drop and delay over all trained grid models |
 | `prepare-milan.py` | Milan raw files to per-SBS load traces (`traces/milan-loads.csv`, `traces/milan-week.csv`) |
 | `verify-evidence.py` | Recomputes every logged state value and reward term from raw simulator output |
 | `plot-results.py`, `make-comparison-table.py` | Graphs 01–17b and comparison tables of a final run |
