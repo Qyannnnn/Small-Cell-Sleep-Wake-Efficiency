@@ -123,6 +123,33 @@ fig.suptitle(f'Each reward term on its own axis: {len(learn)} trained models fro
              'synthetic test, loads 0.1-1.0; every axis oriented so that up is better', fontsize=10.5, y=.995)
 fig.tight_layout(); fig.savefig(OUT / 'graphs' / '23_pareto_parallel_terms.png', dpi=150, bbox_inches='tight'); plt.close(fig)
 
+# ---------- 1b. all five objectives in one 3D picture: 3 axes + colour + size ----------
+# x energy saving, y packet drop, z delay (the three that trade most), colour = switching, size = throughput
+fig = plt.figure(figsize=(11.5, 8.4)); ax5 = fig.add_subplot(111, projection='3d')
+nd = [m for m in learn if m['pareto_5terms']]; dm = [m for m in learn if not m['pareto_5terms']]
+ax5.scatter([m['saving_pct'] for m in dm], [m['drop_pct'] for m in dm], [m['delay_ms'] for m in dm], color='#bbbbbb', s=10, alpha=.5,
+            label=f'dominated ({len(dm)})')
+thr_all = np.array([m['R'] for m in nd])
+sw = [m['switches_per_sbs_per_s'] for m in nd]; norm = matplotlib.colors.Normalize(min(sw), max(sw))
+mk = {'fed-ddqn': 'o', 'ind-ddqn': 'D', 'fed-ppo': '^', 'fed-qlearning': 's'}  # shape = agent
+for meth, marker in mk.items():
+    sel = [m for m in nd if m['method'] == meth]
+    if not sel:
+        continue
+    thr = np.array([m['R'] for m in sel]); size = 30 + 220 * (thr - thr_all.min()) / (np.ptp(thr_all) or 1)
+    sc = ax5.scatter([m['saving_pct'] for m in sel], [m['drop_pct'] for m in sel], [m['delay_ms'] for m in sel], marker=marker,
+                     c=[m['switches_per_sbs_per_s'] for m in sel], cmap='RdYlGn_r', norm=norm, s=size, edgecolor='black', linewidth=.5,
+                     depthshade=False, label=f'{AGENT[meth]}: {len(sel)} not dominated')
+ax5.scatter([aa['saving_pct']], [aa['drop_pct']], [aa['delay_ms']], marker='*', s=220, color='black', label='Always ACTIVE')
+cb = fig.colorbar(sc, ax=ax5, shrink=.6, pad=.1); cb.set_label('Switching (mode changes per SBS per s), 4th objective')
+ax5.set_xlabel('SBS energy saving (%)'); ax5.set_ylabel('Packet drop (%)'); ax5.set_zlabel('Delay (ms)')
+ax5.view_init(elev=20, azim=-60)
+ax5.set_title('All five reward objectives in one picture: 3 axes + colour (switching) + dot size (throughput R, bigger = more)\n'
+              f'{len(learn)} final models, synthetic test loads 0.1-1.0; shape = agent; grey = dominated models',
+              fontsize=10)
+ax5.legend(loc='upper left', fontsize=8.5)
+fig.tight_layout(); fig.savefig(OUT / 'graphs' / '25_pareto_5objectives_3d.png', dpi=150); plt.close(fig)
+
 # ---------- 2. 3D frontier over the grid models ----------
 pts = list(csv.DictReader(open(args.grid_points)))
 for p in pts:

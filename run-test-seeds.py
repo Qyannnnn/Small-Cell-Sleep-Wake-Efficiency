@@ -146,4 +146,22 @@ for k, ylabel, dec in METRICS:
     ax.set_xlabel(f'Test seed index (each a new random traffic pattern, load U({args.low}, {args.high}))'); ax.set_ylabel(ylabel); ax.grid(alpha=.3)
     ax.set_title(f'{ylabel} over {args.n} test seeds (each point = mean of the 5 trained models; greedy, no training)', fontsize=10)
     ax.legend(fontsize=8, loc='best'); fig.tight_layout(); fig.savefig(OUT / 'graphs' / f'21_test_seed_{k}.png', dpi=150); plt.close(fig)
+    # same points against the load of each test seed: most of the up-and-down above is the load changing between seeds
+    fig, ax = plt.subplots(figsize=(11, 4.8))
+    for m in pem.LABEL:
+        if m not in by:
+            continue
+        seeds = sorted({s for t in by[m].values() for s in t})
+        ts = sorted(by[m]); xl = np.array([loads[t - 1] for t in ts]); y = np.array([np.nanmean([float(by[m][t][s][k]) for s in seeds]) for t in ts])
+        lab = 'Always ACTIVE' if m == 'always-active' else pem.LABEL[m]
+        ax.scatter(xl, y, color=pem.COLOR[m], s=9, alpha=.45)
+        ok = ~np.isnan(y); c = np.polyfit(xl[ok], y[ok], 2); xx = np.linspace(args.low, args.high, 60)
+        r2 = 1 - np.var(y[ok] - np.polyval(c, xl[ok])) / (np.var(y[ok]) or 1)
+        ax.plot(xx, np.polyval(c, xx), color=pem.COLOR[m], lw=2, ls='--' if m == 'always-active' else '-',
+                label=f'{lab} (load explains {100 * max(0, r2):.0f}% of the spread)')
+    if k == 'drop_pct':
+        ax.axhline(5, color='red', ls=':', lw=1.2, label='CP2 QoS limit 5%')
+    ax.set_xlabel('Load of the test seed'); ax.set_ylabel(ylabel); ax.grid(alpha=.3)
+    ax.set_title(f'{ylabel} against the load of each of the {args.n} test seeds (dot = one test seed, mean of the 5 models; line = trend)', fontsize=10)
+    ax.legend(fontsize=8, loc='best'); fig.tight_layout(); fig.savefig(OUT / 'graphs' / f'21b_test_seed_{k}_vs_load.png', dpi=150); plt.close(fig)
 say(f'DONE: {len(rows)} test episodes analysed; summary.txt, csv/, graphs/21_test_seed_*.png')
