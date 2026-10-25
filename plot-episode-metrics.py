@@ -26,6 +26,9 @@ COLOR = {'fed-ddqn': '#1f77b4', 'fed-ppo': '#2ca02c', 'fed-qlearning': '#9467bd'
 PACKET_BITS = 1200 * 8
 STEP_S = 0.001
 MA = 25
+# SINR quality levels (supervisor): > 15 dB Excellent, 10-15 dB Good, 5-10 dB Fair / Regular, < 5 dB Poor
+SINR_LEVELS = [(15, 'Excellent > 15 dB'), (10, 'Good 10-15 dB'), (5, 'Fair 5-10 dB; Poor < 5 dB')]
+SINR_TEXT = 'Excellent > 15 dB, Good 10-15 dB, Fair 5-10 dB, Poor < 5 dB'
 
 
 def read_steps(run_dir):
@@ -80,28 +83,31 @@ def figure(data, key, ylabel, title, fname, out, pct_of_baseline=False, hlines=(
     fig, ax = plt.subplots(figsize=(10, 5.2))
     base = data.get('always-active', {})
     for m in [m for m in LABEL if m in data and not (pct_of_baseline and m == 'always-active')]:  # baseline = the 100% line
-        curves = []
+        curves, raws = [], []
         for s, rows in sorted(data[m].items()):
             y = np.array([r[key] for r in rows], float)
             if pct_of_baseline:
                 if s not in base:
                     continue
                 y = 100 * y / np.array([r[key] for r in base[s]], float)
-            curves.append(moving(y))
+            raws.append(y); curves.append(moving(y))
         if not curves:
             continue
         n = min(map(len, curves)); C = np.array([c[:n] for c in curves]); x = np.arange(n)
+        raw = np.nanmean(np.array([r[:n] for r in raws]), axis=0)  # each episode, mean over the seeds
         ls = '--' if m == 'always-active' else '-'
-        ax.plot(x, C.mean(0), color=COLOR[m], lw=2, ls=ls, label=f'{LABEL[m]} ({len(curves)} seeds)')
+        ax.plot(x, raw, color=COLOR[m], lw=.6, alpha=.22)
+        ax.plot(x, C.mean(0), color=COLOR[m], lw=2.2, ls=ls, label=f'{LABEL[m]} ({len(curves)} seeds)')
         if m != 'always-active':
-            ax.fill_between(x, C.min(0), C.max(0), color=COLOR[m], alpha=.15, lw=0)
+            ax.fill_between(x, C.min(0), C.max(0), color=COLOR[m], alpha=.1, lw=0)
     if pct_of_baseline:
         ax.axhline(100, color='#555555', ls='--', lw=1.5, label='Always ACTIVE = 100%')
     for yv, lab in hlines:
         ax.axhline(yv, color='red', ls=':', lw=1.2); ax.text(1.0, yv, f' {lab}', color='red', va='center', fontsize=8, transform=ax.get_yaxis_transform())
     ax.axvspan(0, 20, color='#bbbbbb', alpha=.35, lw=0, label='ACTIVE warm-up, DDQN and Q-learning only (20 episodes)')
     ax.set_xlabel('Training episode'); ax.set_ylabel(ylabel); ax.grid(alpha=.3)
-    ax.set_title(f'{title}\n(mean of seeds, {MA}-episode moving average; band = range over seeds; load ~ U(0.3, 2.0) per episode)', fontsize=10)
+    ax.set_title(f'{title}\n(faint = each episode, mean of seeds; bold = {MA}-episode moving average; band = range over seeds; '
+                 f'load ~ U(0.3, 2.0) per episode)', fontsize=9.5)
     ax.legend(fontsize=8, loc='best')
     fig.tight_layout(); fig.savefig(out / fname, dpi=150); plt.close(fig)
     return fname
@@ -140,6 +146,6 @@ if __name__ == '__main__':
                        '20_episode_energy_efficiency_pct.png', G, pct_of_baseline=True))
     made.append(figure(data, 'sbs_power_w', 'Energy use (% of always ACTIVE, same episode)', 'SBS energy use during training, relative to always ACTIVE',
                        '20_episode_energy_use_pct.png', G, pct_of_baseline=True))
-    made.append(figure(data, 'sinr_db', 'SINR while serving (dB)', 'SINR during training (common quality levels: Excellent > 20 dB, Good 13-20 dB, Fair 0-13 dB)',
-                       '20_episode_sinr.png', G, hlines=[(20, 'Excellent > 20 dB'), (13, 'Good > 13 dB')]))
+    made.append(figure(data, 'sinr_db', 'SINR while serving (dB)', f'SINR during training (quality levels: {SINR_TEXT})',
+                       '20_episode_sinr.png', G, hlines=SINR_LEVELS))
     print('written csv/training_episode_metrics.csv and', ', '.join(made))

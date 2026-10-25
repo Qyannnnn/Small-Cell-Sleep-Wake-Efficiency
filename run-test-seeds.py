@@ -45,6 +45,8 @@ def say(msg):
     print(line, flush=True); log.write(line + '\n'); log.flush()
 
 
+FIXED = args.low == args.high  # --low 0.5 --high 0.5: every test seed at the same load, only the traffic randomness changes
+LOADTXT = f'load {args.low:g} fixed' if FIXED else f'load U({args.low:g}, {args.high:g})'
 TEST = OUT / 'test-set.csv'
 if not TEST.exists():
     rng = np.random.default_rng(args.base)
@@ -75,7 +77,7 @@ def evaluate(job):
 
 if not args.plots_only:
     code_version.write(OUT)
-    say(f'{len(runs)} models + always ACTIVE x {args.n} test seeds (sim seeds {args.base}..{args.base + args.n - 1}, load U({args.low}, {args.high})) -> {OUT}')
+    say(f'{len(runs)} models + always ACTIVE x {args.n} test seeds (sim seeds {args.base}..{args.base + args.n - 1}, {LOADTXT}) -> {OUT}')
     jobs = [('always-active', '', None)] + runs
     with ThreadPoolExecutor(args.parallel) as ex:
         for msg in ex.map(evaluate, jobs):
@@ -100,7 +102,7 @@ by = defaultdict(lambda: defaultdict(dict))  # method -> test seed -> training s
 for r in rows:
     by[r['method']][r['test_seed']][r['seed']] = r
 base = {k: v[''] for k, v in by['always-active'].items()}
-summary, txt = [], [f'{args.n} test seeds, load U({args.low}, {args.high}) per test seed; per model and test seed: one 128 ms episode, 7 SBSs.',
+summary, txt = [], [f'{args.n} test seeds, {LOADTXT} per test seed; per model and test seed: one 128 ms episode, 7 SBSs.',
                     'mean over test seeds (of the mean over training seeds); sd_test = spread over test seeds; sd_train = spread of the',
                     'training-seed means; energy saving = 1 - SBS power / always ACTIVE power on the same test seed.', '']
 for m in pem.LABEL:
@@ -131,6 +133,18 @@ print('\n'.join(txt))
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
+
+
+def limits(ax, k):
+    """Reference lines: the CP2 QoS limit on drop; the SINR quality levels on SINR."""
+    if k == 'drop_pct':
+        ax.axhline(5, color='red', ls=':', lw=1.2, label='CP2 QoS limit 5%')
+    if k == 'sinr_db':
+        for yv, lab in pem.SINR_LEVELS:
+            ax.axhline(yv, color='red', ls=':', lw=1.1)
+            ax.text(1.0, yv, f' {lab}', color='red', va='center', fontsize=8, transform=ax.get_yaxis_transform())
+
+
 for k, ylabel, dec in METRICS:
     fig, ax = plt.subplots(figsize=(11, 4.8))
     for m in pem.LABEL:
@@ -141,12 +155,32 @@ for k, ylabel, dec in METRICS:
         lab = 'Always ACTIVE' if m == 'always-active' else pem.LABEL[m]
         ax.plot(ts, y, color=pem.COLOR[m], lw=1.4, ls='--' if m == 'always-active' else '-', marker='.', ms=3,
                 label=f'{lab}: mean {np.nanmean(y):.{dec}f}, sd {np.nanstd(y, ddof=1):.{dec}f}')
-    if k == 'drop_pct':
-        ax.axhline(5, color='red', ls=':', lw=1.2, label='CP2 QoS limit 5%')
-    ax.set_xlabel(f'Test seed index (each a new random traffic pattern, load U({args.low}, {args.high}))'); ax.set_ylabel(ylabel); ax.grid(alpha=.3)
+    limits(ax, k)
+    ax.set_xlabel(f'Test seed index (each a new random traffic pattern, {LOADTXT})'); ax.set_ylabel(ylabel); ax.grid(alpha=.3)
     ax.set_title(f'{ylabel} over {args.n} test seeds (each point = mean of the 5 trained models; greedy, no training)', fontsize=10)
     ax.legend(fontsize=8, loc='best'); fig.tight_layout(); fig.savefig(OUT / 'graphs' / f'21_test_seed_{k}.png', dpi=150); plt.close(fig)
+    # same data the way the training graphs are drawn: faint = each test seed, bold = moving average over test seeds
+    fig, ax = plt.subplots(figsize=(11, 4.8))
+    for m in pem.LABEL:
+        if m not in by:
+            continue
+        seeds = sorted({s for t in by[m].values() for s in t})
+        ts = sorted(by[m]); y = np.array([np.nanmean([float(by[m][t][s][k]) for s in seeds]) for t in ts])
+        lab = 'Always ACTIVE' if m == 'always-active' else pem.LABEL[m]
+        ax.plot(ts, y, color=pem.COLOR[m], lw=.7, alpha=.25)
+        # centred window (test seeds have no order in time, so no warm-up ramp at the start as a trailing average gives)
+        h = pem.MA // 2
+        ma = np.array([np.nanmean(y[max(0, i - h):i + h + 1]) for i in range(len(y))])
+        ax.plot(ts, ma, color=pem.COLOR[m], lw=2.2, ls='--' if m == 'always-active' else '-',
+                label=f'{lab}: mean {np.nanmean(y):.{dec}f}')
+    limits(ax, k)
+    ax.set_xlabel(f'Test seed index ({LOADTXT})'); ax.set_ylabel(ylabel); ax.grid(alpha=.3)
+    ax.set_title(f'{ylabel} over {args.n} test seeds: faint = each test seed, bold = centred {pem.MA}-test-seed moving average\n'
+                 f'(each value = mean of the 5 trained models; frozen greedy policies, no exploration)', fontsize=10)
+    ax.legend(fontsize=8, loc='best'); fig.tight_layout(); fig.savefig(OUT / 'graphs' / f'21c_test_seed_{k}_moving_avg.png', dpi=150); plt.close(fig)
     # same points against the load of each test seed: most of the up-and-down above is the load changing between seeds
+    if FIXED:
+        continue
     fig, ax = plt.subplots(figsize=(11, 4.8))
     for m in pem.LABEL:
         if m not in by:
@@ -159,8 +193,7 @@ for k, ylabel, dec in METRICS:
         r2 = 1 - np.var(y[ok] - np.polyval(c, xl[ok])) / (np.var(y[ok]) or 1)
         ax.plot(xx, np.polyval(c, xx), color=pem.COLOR[m], lw=2, ls='--' if m == 'always-active' else '-',
                 label=f'{lab} (load explains {100 * max(0, r2):.0f}% of the spread)')
-    if k == 'drop_pct':
-        ax.axhline(5, color='red', ls=':', lw=1.2, label='CP2 QoS limit 5%')
+    limits(ax, k)
     ax.set_xlabel('Load of the test seed'); ax.set_ylabel(ylabel); ax.grid(alpha=.3)
     ax.set_title(f'{ylabel} against the load of each of the {args.n} test seeds (dot = one test seed, mean of the 5 models; line = trend)', fontsize=10)
     ax.legend(fontsize=8, loc='best'); fig.tight_layout(); fig.savefig(OUT / 'graphs' / f'21b_test_seed_{k}_vs_load.png', dpi=150); plt.close(fig)
