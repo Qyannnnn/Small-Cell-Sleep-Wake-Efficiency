@@ -29,10 +29,10 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import code_version
+import envs
 
 HERE = Path(__file__).resolve().parent
 PY = str(HERE / '.venv/bin/python') if (HERE / '.venv/bin/python').exists() else sys.executable
-COMMON = ['--backend', 'nr', '--agents', '7', '--sbs', '7', '--ues-per-sbs', '2', '--steps', '128', '--mbs-offload']
 CP2_WEIGHTS = ['1', '1', '3', '1', '0.2']  # w_E, w_R, w_L, w_D, w_C
 
 PRESETS = {
@@ -67,6 +67,14 @@ PRESETS = {
         fixed={'ddqn': {'gamma': '0.99'}, 'ppo': {'gamma': '0.99'}, 'qlearning': {'gamma': '0.99'}},
         seeds=['13', '10013', '20013'], val_loads=['0.1', '0.3', '0.7', '1', '1.5'], select=['0.1', '0.3', '0.7', '1'], robust='1.5',
         tau=0.02, robust_margin=0.02, rule='every-seed-every-load'),
+    # v10wl: re-tune only the shared drop weight w_L for the v10 network (run with --env v10). Each agent keeps the
+    # settings the v9 grid chose for w_L 3; with w_L 3 the v10 agents fell into the sleep trap (always SM2/SM3).
+    'v10wl': dict(
+        grids={'ddqn': {'w_loss': ['3', '6', '10', '20']}, 'ppo': {'w_loss': ['3', '6', '10', '20']}},
+        fixed={'ddqn': {'gamma': '0.99', 'lr': '0.0005', 'epsilon_horizon': '20000', 'target_sync': '200'},
+               'ppo': {'gamma': '0.99', 'lr': '0.001', 'rollout': '512', 'entropy': '0.001'}},
+        seeds=['13', '10013'], val_loads=['0.1', '0.3', '0.7', '1', '1.5'], select=['0.1', '0.3', '0.7', '1'], robust='1.5',
+        tau=0.02, robust_margin=0.02, rule='every-seed-every-load'),
 }
 # Grid name -> trainer option ('w_loss' becomes the third reward weight).
 FLAG = {'lr': '--lr', 'alpha': '--lr', 'gamma': '--gamma', 'epsilon_horizon': '--epsilon-horizon', 'target_sync': '--target-sync',
@@ -93,7 +101,9 @@ ap.add_argument('--only', nargs='*', default=[], metavar='KEY=VALUE',
 ap.add_argument('--reuse-from', nargs='*', type=Path, default=[],
                 help='Earlier grid folders: a run whose train/config.json matches a job exactly (same trainer arguments, seed, '
                      'episodes, FedAvg) is hard-linked with its validation results instead of retrained')
+ap.add_argument('--env', default='v9', choices=list(envs.ENVS), help='Simulated network set-up (envs.py)')
 args = ap.parse_args()
+COMMON = envs.ENVS[args.env]['args']
 ONLY = dict(s.split('=', 1) for s in args.only)
 P = PRESETS[args.preset]
 GRIDS, SEEDS = P['grids'], args.seeds or P['seeds']
