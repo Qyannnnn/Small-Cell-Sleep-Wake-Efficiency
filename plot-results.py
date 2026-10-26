@@ -25,7 +25,11 @@ CSV, GRAPHS = ROOT / 'csv', ROOT / 'graphs'
 CSV.mkdir(exist_ok=True); GRAPHS.mkdir(exist_ok=True)
 BITS_PER_PACKET = 1200 * 8
 STEP_S = 1e-3
-N_SBS = 7
+try:  # number of SBSs of this run's network set-up (envs.py), recorded in experiment.json; 7 for runs up to v9
+    _common = json.loads((ROOT / 'experiment.json').read_text()).get('common', [])
+    N_SBS = int(_common[_common.index('--sbs') + 1]) if '--sbs' in _common else 7
+except (OSError, ValueError):
+    N_SBS = 7
 LABEL = {'fed-ddqn': 'DF-DRL-ASM (federated DDQN)', 'fed-ppo': 'Federated PPO', 'fed-qlearning': 'Federated Q-learning',
          'ind-ddqn': 'Independent DDQN', 'ind-ppo': 'Independent PPO', 'ind-qlearning': 'Independent Q-learning',
          'federated': 'Federated DDQN (FedAvg)', 'independent': 'Independent DDQN', 'always-active': 'Always ACTIVE'}
@@ -33,8 +37,8 @@ COLOR = {'fed-ddqn': '#1f77b4', 'fed-ppo': '#2ca02c', 'fed-qlearning': '#9467bd'
          'ind-ppo': '#98df8a', 'ind-qlearning': '#c5b0d5', 'federated': '#1f77b4', 'independent': '#ff7f0e', 'always-active': '#555555'}
 ORDER = list(LABEL)
 MODES = ['ACTIVE', 'SM1', 'SM2', 'SM3']
-# Typical field guidance for LTE/NR SINR quality (not a CP2 value).
-SINR_BANDS = [(20, 'Excellent / best (>= 20 dB)', '#2ca02c'), (13, 'Good (13 dB)', '#bcbd22'), (0, 'Poor / bad (< 0 dB)', '#d62728')]
+# SINR quality levels (supervisor, 2026-10-25): > 15 dB Excellent, 10-15 Good, 5-10 Fair / Regular, < 5 Poor (not a CP2 value).
+SINR_BANDS = [(15, 'Excellent (> 15 dB)', '#2ca02c'), (10, 'Good (10-15 dB)', '#bcbd22'), (5, 'Fair (5-10 dB); Poor below', '#d62728')]
 
 
 def read_csv(p):
@@ -154,7 +158,7 @@ def metric_plot(fname, key, ylabel, title, scale=1.0, hline=None, methods_=None,
 if summary:
     metric_plot('02_power_consumption_vs_load.png', 'sbs_power_w', 'Average power per SBS (W)',
                 'SBS power consumption: RL agents vs always ACTIVE (mean ± std over seeds)')
-    metric_plot('02b_network_power_vs_load.png', 'network_power_w', 'Network power, 7 SBS + MBS (W)',
+    metric_plot('02b_network_power_vs_load.png', 'network_power_w', f'Network power, {N_SBS} SBS + MBS (W)',
                 'Network power including the MBS (modeled)')
     metric_plot('04_energy_efficiency_vs_load.png', 'ee_network_bit_per_j', 'Energy efficiency (bit/J)',
                 'Network energy efficiency (delivered bits / SBS+MBS energy)')

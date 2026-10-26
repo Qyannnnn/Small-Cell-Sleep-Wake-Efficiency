@@ -33,16 +33,17 @@ def verify(p):
    if 'totals' in o:
     t=o['totals'];assert t['generated']==t['delivered']+t['dropped']+t['waiting']
   ema=[0.]*(len(obs[0]['state'])//STATE_DIM)
+  rref=cfg.get('throughput_reference_mbps',75);tref=cfg.get('traffic_reference_packets',15)  # run's own references (v9: 75, 15)
   for o in obs[1:]:
    for i,m in enumerate(o['metrics']):
     ema[i]=.7*ema[i]+.3*m['arrivals']
     if 'switch_initiated' not in m:continue
     terms=o['components'][5*i:5*i+5]
     served,drops,waiting=m['delivered_packets'],m['drops'],m['waiting']
-    expected=[clip((22.7-m['power_w'])/22.7),min(1,served*1200*8/(.001*1e6)/75),drops/max(1,served+drops),
+    expected=[clip((22.7-m['power_w'])/22.7),min(1,served*1200*8/(.001*1e6)/rref),drops/max(1,served+drops),
               min(1,(m['delivered_delay_sum_s']+m['waiting_age_sum_s'])/max(1,served+waiting)/.05),m['switch_initiated']]
     for a,b in zip(terms,expected):assert abs(a-b)<1e-8,(p.name,a,b)
-    assert abs(o['state'][STATE_DIM*i]-min(1,ema[i]/15))<1e-7
+    assert abs(o['state'][STATE_DIM*i]-min(1,ema[i]/tref))<1e-7
     assert abs(o['state'][STATE_DIM*i+1]-clip(m['sbs_buffer']/100))<1e-7
  events=[json.loads(l) for l in (p/'fedavg.jsonl').read_text().splitlines()] if (p/'fedavg.jsonl').exists() else []
  assert all(all(v>0 for v in e['parameter_l1_changes']) for e in events)

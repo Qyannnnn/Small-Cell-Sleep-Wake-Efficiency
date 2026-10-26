@@ -12,6 +12,7 @@
 #include <iostream>
 #include <iomanip>
 #include <array>
+#include <algorithm>
 namespace fyp {
 // Application-level queues and deadlines; delivery is only acknowledged by UE UDP Rx.
 // Optional dual-interface NR fallback; no single-radio handover is claimed.
@@ -19,7 +20,11 @@ class NrTrainingController {
  struct Record { uint32_t owner,ue; double arrival; bool sent=false,mbs=false; };
  struct Stats { uint32_t arrivals=0,delivered=0,sbsDelivered=0,mbsDelivered=0,overflow=0,expiry=0,start=0; double delaySum=0; };
  AsmEnvironment fsm;
- uint32_t n,ues,limit,tick=0,id=0; double load;
+ uint32_t n,limit,tick=0,id=0; double load;
+ // UEs of SBS i are ueStart[i] .. ueStart[i]+ueCount[i]-1 (counts may differ per SBS); ueSbs[ue] = home SBS.
+ std::vector<uint32_t> ueCount,ueStart,ueSbs; uint32_t totalUes=0;
+ // Per-UE episode totals, reported once at the end of the episode on stderr (UE_SUMMARY lines); not part of the MDP.
+ std::vector<double> ueEpSinrSum; std::vector<uint64_t> ueEpSinrCount,ueDelivered,ueDropped;
  // Optional per-SBS load factors (real-trace evaluation); empty = load*(0.7+0.1 i).
  std::vector<double> sbsLoads;
  // CP2 constants come from the shared environment configuration.
@@ -74,8 +79,16 @@ class NrTrainingController {
  uint64_t totalGenerated=0,totalDelivered=0,totalDropped=0,late=0;
  std::unique_ptr<NrPacketDiagnostics> diagnostics;
  static AsmEnvironment::Config Config(uint32_t n,uint32_t u) {
-  AsmEnvironment::Config c; c.numSbs=n; c.uesPerSbs=u; c.arrivalsPerSbsAtLoad1=0; c.sbsCapacityPerStep=0; c.mbsCapacityPerStep=0; return c;
+  AsmEnvironment::Config c; c.numSbs=n; c.uesPerSbs=u; c.arrivalsPerSbsAtLoad1=0; c.sbsCapacityPerStep=0; c.mbsCapacityPerStep=0;
+  const auto& r=References(); c.trafficReference=r.traffic; c.throughputReferenceMbps=r.throughputMbps; c.sinrMinDb=r.sinrMinDb; c.sinrMaxDb=r.sinrMaxDb;
+  return c;
  }
+public:
+ // Normalisation references of the CP2 state and reward (CP2 gives no values; calibrated from measurements of each
+ // network layout). Defaults = the v9 layout (7 SBS x 2 UEs). Set before constructing the controller.
+ struct Refs { double traffic=15.0,throughputMbps=75.0,sinrMinDb=40.0,sinrMaxDb=80.0; };
+ static Refs& References() { static Refs r; return r; }
+private:
  uint32_t Backlog(uint32_t i) const { uint32_t k=0; for(const auto& [key,r]:pending)if(r.owner==i)++k; return k; }
  double WaitingAge(uint32_t i) const { double age=0; for(const auto& [key,r]:pending)if(r.owner==i)age+=std::max(0.0,ns3::Simulator::Now().GetSeconds()-r.arrival);return age; }
  void Send(uint32_t key) {
@@ -106,8 +119,8 @@ class NrTrainingController {
    NS_ABORT_MSG_IF(r.ue!=target,"Packet reached wrong UE");
    if(r.mbs)mbsQueue->Complete(h.GetSeq());
    double delay=ns3::Simulator::Now().GetSeconds()-r.arrival;
-   if(delay>=dmax) { if(diagnostics)diagnostics->Event("expiry",r.owner,r.ue,h.GetSeq(),delay); ++stats[r.owner].expiry; ++totalDropped; if(r.mbs)++mbsExpired; }
-   else { ++stats[r.owner].delivered; if(r.mbs) ++stats[r.owner].mbsDelivered; else ++stats[r.owner].sbsDelivered; stats[r.owner].delaySum+=delay; ++totalDelivered; if(r.mbs) {++mbsDelivered;if(diagnostics)diagnostics->Event("mbs_rx_on_time",r.owner,r.ue,h.GetSeq(),delay);} }
+   if(delay>=dmax) { if(diagnostics)diagnostics->Event("expiry",r.owner,r.ue,h.GetSeq(),delay); ++stats[r.owner].expiry; ++totalDropped; ++ueDropped[r.ue]; if(r.mbs)++mbsExpired; }
+   else { ++stats[r.owner].delivered; ++ueDelivered[r.ue]; if(r.mbs) ++stats[r.owner].mbsDelivered; else ++stats[r.owner].sbsDelivered; stats[r.owner].delaySum+=delay; ++totalDelivered; if(r.mbs) {++mbsDelivered;if(diagnostics)diagnostics->Event("mbs_rx_on_time",r.owner,r.ue,h.GetSeq(),delay);} }
    pending.erase(it);
   }
  }
@@ -115,10 +128,10 @@ class NrTrainingController {
   ++stats[i].arrivals; ++totalGenerated;
   // Consume a unique offered ID even on overflow. Target selection depends on
   // this origin's offered arrivals, never on policy-dependent admissions.
-  const uint32_t key=id++,ue=i*ues+((originOffered[i]++)%ues);
+  const uint32_t key=id++,ue=ueStart[i]+((originOffered[i]++)%ueCount[i]);
   if(diagnostics)diagnostics->Event("offered",i,ue,key);
   // CP2 Q_i^max limits the SBS's own buffer; packets admitted to the MBS no longer occupy it.
-  if(SbsBuffer(i)>=qmax) { if(diagnostics)diagnostics->Event("overflow",i,ue,key); ++stats[i].overflow; ++totalDropped; }
+  if(SbsBuffer(i)>=qmax) { if(diagnostics)diagnostics->Event("overflow",i,ue,key); ++stats[i].overflow; ++totalDropped; ++ueDropped[ue]; }
   else {
    pending.emplace(key,Record{i,ue,ns3::Simulator::Now().GetSeconds(),false,false});
    if(diagnostics)diagnostics->Admit(i,ue,key);
@@ -130,7 +143,7 @@ class NrTrainingController {
  void Expire() {
   double now=ns3::Simulator::Now().GetSeconds();
   for(auto it=pending.begin();it!=pending.end();) {
-   if(now-it->second.arrival>=dmax) { if(diagnostics)diagnostics->Event("expiry",it->second.owner,it->second.ue,it->first,now-it->second.arrival); ++stats[it->second.owner].expiry; ++totalDropped; if(it->second.mbs) {mbsQueue->Complete(it->first);++mbsExpired;} it=pending.erase(it); }
+   if(now-it->second.arrival>=dmax) { if(diagnostics)diagnostics->Event("expiry",it->second.owner,it->second.ue,it->first,now-it->second.arrival); ++stats[it->second.owner].expiry; ++totalDropped; ++ueDropped[it->second.ue]; if(it->second.mbs) {mbsQueue->Complete(it->first);++mbsExpired;} it=pending.erase(it); }
    else ++it;
   }
  }
@@ -141,7 +154,7 @@ class NrTrainingController {
  void UpdateSinr() {
   for(uint32_t i=0;i<n;i++) {
    double sum=0; uint32_t measured=0;
-   for(uint32_t ue=i*ues;ue<(i+1)*ues;ue++) {
+   for(uint32_t ue=ueStart[i];ue<ueStart[i]+ueCount[i];ue++) {
     if(ueSinrCount[ue]) {ueSinrLast[ue]=ueSinrSum[ue]/ueSinrCount[ue];ueSinrSum[ue]=0;ueSinrCount[ue]=0;}
     if(ueSinrLast[ue]>0) {sum+=ueSinrLast[ue];++measured;}
    }
@@ -196,7 +209,7 @@ class NrTrainingController {
   // CP2 gives no MBS wattage, so the SBS active idle/full values are kept as placeholders.
   if(tick) {mbsPower=11.7+11*(mbsBudget?std::min(1.0,double(mbsIntervalUsed)/mbsBudget):0.0);mbsEnergy+=mbsPower*dt;}
   Observation();
-  if(tick==limit) { ns3::Simulator::Stop(); return; }
+  if(tick==limit) { ReportUes(); ns3::Simulator::Stop(); return; }
   std::vector<SbsMode> actions; std::vector<double> remaining(n); std::vector<bool> wasTransition(n);
   for(uint32_t i=0;i<n;i++) {
    uint32_t a=0; bool received=gym ? (gymActions.size()==n) : bool(std::cin>>a); if(gym&&received)a=gymActions[i]; if(!received||a>3||!fsm.ActionMask(i)[a]) {ns3::Simulator::Stop();throw std::runtime_error("invalid action or closed input");}
@@ -228,15 +241,30 @@ public:
  void MbsRadio(ns3::Ptr<const ns3::PacketBurst> burst,ns3::Time duration) {++mbsRadioFrames;if(diagnostics)diagnostics->Radio(n,burst,duration,true,23.0);}
  // MBS-link SINR is diagnostic only; CP2 state SINR is the SBS-to-UE SINR.
  void MbsSinr(uint32_t ue,uint16_t cell,uint16_t rnti,double linear,uint16_t bwp,uint8_t stream) {
-  if(diagnostics)diagnostics->Sinr(ue,ues,cell,rnti,linear,bwp,stream);
+  if(diagnostics)diagnostics->Sinr(ue,ueSbs[ue],cell,rnti,linear,bwp,stream);
  }
  void ConfigureDiagnostics(const std::string& prefix) { diagnostics=std::make_unique<NrPacketDiagnostics>(prefix); }
  bool HasDiagnostics() const { return bool(diagnostics); }
- void Tb(uint32_t ue,ns3::RxPacketTraceParams p) { if(diagnostics)diagnostics->Tb(ue,ues,p); }
+ void Tb(uint32_t ue,ns3::RxPacketTraceParams p) { if(diagnostics)diagnostics->Tb(ue,ueSbs[ue],p); }
  void Grant(uint32_t sbs,uint16_t rnti,uint8_t stream,uint8_t mcs,uint32_t rbg,uint32_t bytes,bool rejected) { if(diagnostics)diagnostics->Grant(sbs,rnti,stream,mcs,rbg,bytes,rejected); }
  void Radio(uint32_t sbs,ns3::Ptr<const ns3::PacketBurst> burst,ns3::Time duration) { if(diagnostics)diagnostics->Radio(sbs,burst,duration,radioAvailable[sbs],phy[sbs]->GetTxPower()); }
  void Control(uint32_t sbs,ns3::Time duration) { if(diagnostics)diagnostics->Control(sbs,duration,radioAvailable[sbs],phy[sbs]->GetTxPower()); }
- NrTrainingController(uint32_t n,uint32_t u,uint32_t steps,double load):fsm(Config(n,u)),n(n),ues(u),limit(steps),load(load),stats(n),originOffered(n,0),ema(n,0),sinrLinear(n,0),power(n,11.7),switchingCost(n,0),sinrSamples(n,0),ueSinrSum(n*u,0),ueSinrLast(n*u,0),ueSinrCount(n*u,0),radioAvailable(n,true) {}
+ NrTrainingController(uint32_t n,uint32_t u,uint32_t steps,double load):NrTrainingController(n,std::vector<uint32_t>(n,u),steps,load) {}
+ // Per-SBS UE counts (may differ between SBSs); UE indices are grouped by SBS in this order.
+ NrTrainingController(uint32_t n,const std::vector<uint32_t>& counts,uint32_t steps,double load)
+  :fsm(Config(n,*std::max_element(counts.begin(),counts.end()))),n(n),limit(steps),load(load),ueCount(counts),stats(n),originOffered(n,0),
+   ema(n,0),sinrLinear(n,0),power(n,11.7),switchingCost(n,0),sinrSamples(n,0),radioAvailable(n,true) {
+  NS_ABORT_MSG_IF(counts.size()!=n,"one UE count per SBS");
+  for(uint32_t i=0;i<n;i++) {NS_ABORT_MSG_IF(!counts[i],"every SBS needs a UE");ueStart.push_back(totalUes);totalUes+=counts[i];for(uint32_t k=0;k<counts[i];k++)ueSbs.push_back(i);}
+  ueSinrSum.assign(totalUes,0);ueSinrLast.assign(totalUes,0);ueSinrCount.assign(totalUes,0);
+  ueEpSinrSum.assign(totalUes,0);ueEpSinrCount.assign(totalUes,0);ueDelivered.assign(totalUes,0);ueDropped.assign(totalUes,0);
+ }
+ // One line per UE at the end of the episode: mean SINR (dB of the episode's linear mean), delivered and dropped packets.
+ void ReportUes() const {
+  for(uint32_t ue=0;ue<totalUes;ue++)
+   std::cerr<<"UE_SUMMARY ue="<<ue<<" sbs="<<ueSbs[ue]<<" sinr_db="<<(ueEpSinrCount[ue]?10*std::log10(ueEpSinrSum[ue]/ueEpSinrCount[ue]):-999)
+            <<" delivered="<<ueDelivered[ue]<<" dropped="<<ueDropped[ue]<<'\n';
+ }
  void SetSbsLoads(const std::vector<double>& loads) {
   NS_ABORT_MSG_IF(!loads.empty()&&loads.size()!=n,"sbsLoads needs one value per SBS");
   for(double l:loads) NS_ABORT_MSG_IF(!(l>0),"sbsLoads values must be positive");
@@ -244,9 +272,9 @@ public:
  }
  // SBS-to-UE data SINR (linear), sampled only while the SBS is serving.
  void Sinr(uint32_t ue,uint16_t cellId,uint16_t rnti,double linear,uint16_t bwp,uint8_t stream) {
-  if(diagnostics)diagnostics->Sinr(ue,ues,cellId,rnti,linear,bwp,stream);
+  if(diagnostics)diagnostics->Sinr(ue,ueSbs[ue],cellId,rnti,linear,bwp,stream);
   (void)cellId;(void)rnti;(void)bwp;(void)stream;
-  if(linear>0&&radioAvailable[ue/ues]) {ueSinrSum[ue]+=linear;++ueSinrCount[ue];++sinrSamples[ue/ues];}
+  if(linear>0&&radioAvailable[ueSbs[ue]]) {ueSinrSum[ue]+=linear;++ueSinrCount[ue];++sinrSamples[ueSbs[ue]];ueEpSinrSum[ue]+=linear;++ueEpSinrCount[ue];}
  }
  void Setup(ns3::Ptr<ns3::Node> remote,const ns3::NodeContainer& ueNodes,const ns3::Ipv4InterfaceContainer& ips,const ns3::NetDeviceContainer& gnbs,const ns3::Ipv4InterfaceContainer& mbsIps) {
   for(uint32_t i=0;i<n;i++) {
@@ -256,11 +284,11 @@ public:
    const double factor=sbsLoads.empty()?load*(.7+.1*i):sbsLoads[i];
    auto r=ns3::CreateObject<ns3::ExponentialRandomVariable>(); r->SetAttribute("Mean",ns3::DoubleValue(1.0/(6000.0*factor))); r->SetStream(100+i);rng.push_back(r);
   }
-  for(uint32_t ue=0;ue<n*ues;ue++) {
+  for(uint32_t ue=0;ue<totalUes;ue++) {
    auto rx=ns3::Socket::CreateSocket(ueNodes.Get(ue),ns3::UdpSocketFactory::GetTypeId()); int bound=rx->Bind(ns3::InetSocketAddress(ns3::Ipv4Address::GetAny(),1234)); rx->SetRecvCallback(ns3::MakeBoundCallback(+[](NrTrainingController* c,uint32_t u,ns3::Ptr<ns3::Socket> socket){c->Receive(u,socket);},this,ue)); receivers.push_back(rx);
    auto tx=ns3::Socket::CreateSocket(remote,ns3::UdpSocketFactory::GetTypeId()); int connected=tx->Connect(ns3::InetSocketAddress(ips.GetAddress(ue),1234)); senders.push_back(tx);
    if(mbsQueue) {auto mtx=ns3::Socket::CreateSocket(remote,ns3::UdpSocketFactory::GetTypeId());NS_ABORT_MSG_IF(mtx->Connect(ns3::InetSocketAddress(mbsIps.GetAddress(ue),1234))<0,"MBS socket connect");mbsSenders.push_back(mtx);}
-   if(diagnostics) { diagnostics->Event("bind",ue/ues,ue,0,0,bound); diagnostics->Event("connect",ue/ues,ue,0,0,connected); }
+   if(diagnostics) { diagnostics->Event("bind",ueSbs[ue],ue,0,0,bound); diagnostics->Event("connect",ueSbs[ue],ue,0,0,connected); }
   }
  }
  ns3::Ptr<ns3::OpenGymSpace> GymActionSpace() {

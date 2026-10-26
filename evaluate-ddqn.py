@@ -62,9 +62,20 @@ def main():
     ap.add_argument('--backend',choices=['logical','nr'],default='nr')
     ap.add_argument('--transport',choices=['pipe','gym'],default='pipe')
     ap.add_argument('--port',type=int,default=5559)
-    ap.add_argument('--agents',type=int,choices=[1,7],default=1)
-    ap.add_argument('--sbs',type=int,choices=[1,7],default=7)
+    ap.add_argument('--agents',type=int,choices=[1,5,7],default=1)
+    ap.add_argument('--sbs',type=int,choices=[1,5,7],default=7)
     ap.add_argument('--ues-per-sbs',type=int,default=2)
+    ap.add_argument('--ues-min',type=int,default=0,help='Random layout (v10): min UEs per SBS (0 = fixed layout of --ues-per-sbs at 15 m)')
+    ap.add_argument('--ues-max',type=int,default=0,help='Random layout: max UEs per SBS')
+    ap.add_argument('--ue-dist-min',type=float,default=10,help='Random layout: min UE-SBS distance (m)')
+    ap.add_argument('--ue-dist-max',type=float,default=70,help='Random layout: max UE-SBS distance (m)')
+    ap.add_argument('--ue-traffic-ref',type=float,default=10,help='Random layout: UEs at which an SBS offers the reference load (more UEs, more traffic)')
+    ap.add_argument('--indoor-share',type=float,default=0,help='Share of indoor (O2I) UE links with 3GPP building penetration loss (0 = all outdoor, as up to v9)')
+    ap.add_argument('--o2i-low-loss-share',type=float,default=1,help='Share of indoor links with the low-loss building model')
+    ap.add_argument('--traffic-ref',type=float,default=15,help='CP2 traffic reference lambda_max, packets per step (v9 layout: 15)')
+    ap.add_argument('--r-ref-mbps',type=float,default=75,help='CP2 throughput reference R_ref in Mbps, also the full-load point of the SBS power model (v9 layout: 75)')
+    ap.add_argument('--sinr-min-db',type=float,default=40,help='CP2 SINR normalisation lower bound, dB (v9 layout: 40)')
+    ap.add_argument('--sinr-max-db',type=float,default=80,help='CP2 SINR normalisation upper bound, dB (v9 layout: 80)')
     ap.add_argument('--steps',type=int,default=1000)
     ap.add_argument('--episodes',type=int,default=1)
     ap.add_argument('--seed',type=int,default=13)
@@ -113,7 +124,7 @@ def main():
         print(f'Loaded trained agent {i}: {path}',flush=True)
 
     initial=[torch.cat([p.detach().flatten() for p in a.online_network.parameters()]).clone() for a in agents]
-    cfg=vars(args).copy(); cfg['output']=str(out); cfg['trace']=str(args.trace) if args.trace else None; cfg.update(traffic_reference_packets=15,ema_alpha=.3,throughput_reference_mbps=75,max_delay_s=.05,queue_capacity_packets=100,interval_s=.001,transition_power_w=11.7,sinr_normalization='CP2: mean linear SINR over SBS UEs -> dB -> clip((dB-gamma_min)/(gamma_max-gamma_min)); gamma_min=40, gamma_max=80 dB measured (CP2 gives none)',mbs_free_capacity='CP2: max(0,C_max-C_used)/C_max per interval; 0 without MBS offload',state_layout='traffic,buffer,sinr,one-hot ACTIVE/SM1/SM2/SM3,dwell,transition,mbs_free',reward_terms='CP2 Table 5: E=(P_active-P)/P_active with P_active=22.7W; R=min(1,Mbps/R_ref); L=drops/max(1,served+drops); D=min(1,mean delay/D_max); C=1 if a transition is initiated',input_dim=ddqn.STATE_DIM,output_dim=4,hidden=saved_cfg.get('hidden',[64,64]),algo=algo,transport='ns3-gym' if args.transport=='gym' else 'live ns-3 stdio',torch_version=str(torch.__version__))
+    cfg=vars(args).copy(); cfg['output']=str(out); cfg['trace']=str(args.trace) if args.trace else None; cfg.update(traffic_reference_packets=args.traffic_ref,ema_alpha=.3,throughput_reference_mbps=args.r_ref_mbps,max_delay_s=.05,queue_capacity_packets=100,interval_s=.001,transition_power_w=11.7,sinr_normalization=f'CP2: mean linear SINR over SBS UEs -> dB -> clip((dB-gamma_min)/(gamma_max-gamma_min)); gamma_min={args.sinr_min_db:g}, gamma_max={args.sinr_max_db:g} dB measured (CP2 gives none)',sinr_min_db=args.sinr_min_db,sinr_max_db=args.sinr_max_db,mbs_free_capacity='CP2: max(0,C_max-C_used)/C_max per interval; 0 without MBS offload',state_layout='traffic,buffer,sinr,one-hot ACTIVE/SM1/SM2/SM3,dwell,transition,mbs_free',reward_terms='CP2 Table 5: E=(P_active-P)/P_active with P_active=22.7W; R=min(1,Mbps/R_ref); L=drops/max(1,served+drops); D=min(1,mean delay/D_max); C=1 if a transition is initiated',input_dim=ddqn.STATE_DIM,output_dim=4,hidden=saved_cfg.get('hidden',[64,64]),algo=algo,transport='ns3-gym' if args.transport=='gym' else 'live ns-3 stdio',torch_version=str(torch.__version__))
     (out/'config.json').write_text(json.dumps(cfg,indent=2))
     fields=['episode','step','global_step','agent','action','reward','energy','throughput','loss_component','delay','switching','epsilon','loss','replay_size','optimizer_updates','sinr_db','sinr_samples','delivered_packets','arrivals','drops','waiting','power_w','queue_start','delivered_delay_sum_s','waiting_age_sum_s','transition_s','sbs_buffer','switch_initiated']
     stepfile=(out/'steps.csv').open('w'); writer=csv.DictWriter(stepfile,fieldnames=fields,extrasaction='ignore'); writer.writeheader()
@@ -136,6 +147,10 @@ def main():
             if len(matches)!=1: raise FileNotFoundError(binary)
             binary=matches[0]
         command=[str(binary),f'--numSbs={args.sbs}',f'--uesPerSbs={args.ues_per_sbs}',f'--steps={args.steps}',f'--seed={args.seed+ep}',f'--load={episode_load}']
+        if args.ues_min: command += [f'--uesMin={args.ues_min}',f'--uesMax={args.ues_max}',f'--ueDistMin={args.ue_dist_min}',f'--ueDistMax={args.ue_dist_max}',f'--ueTrafficRef={args.ue_traffic_ref}']
+        if args.indoor_share: command += [f'--indoorShare={args.indoor_share}',f'--o2iLowLossShare={args.o2i_low_loss_share}']
+        command += [f'--{k}={v}' for k, v, d in [('trafficRef',args.traffic_ref,15),('rRefMbps',args.r_ref_mbps,75),('sinrMinDb',args.sinr_min_db,40),('sinrMaxDb',args.sinr_max_db,80)] if v != d]
+        if args.ues_min: command.append('--attachSeconds=1.0')
         if row: command.append('--sbsLoads='+','.join(row[f'sbs{i}'] for i in range(args.sbs)))
         if args.backend=='nr' and args.mbs_offload: command.append('--mbsOffload=1')
         if args.transport=='gym': command.append(f'--openGymPort={args.port}')

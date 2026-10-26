@@ -1,0 +1,18 @@
+--- a/scratch/CMakeLists.txt
++++ b/scratch/CMakeLists.txt
+@@ -71,11 +71,13 @@
+ 
+ # Scan *.cc files in ns-3-dev/scratch subdirectories and build a target for each
+ # subdirectory
++# FYP: only the first-level folders of scratch/ (each with its own CMakeLists.txt or *.cc files). A recursive glob
++# walked every file of scratch/fyp-gym-bridge/results (100k+ files) and made each configure take tens of minutes.
+ file(
+-  GLOB_RECURSE scratch_subdirectories
++  GLOB scratch_subdirectories
+   CONFIGURE_DEPENDS
+   LIST_DIRECTORIES true
+-  ${CMAKE_CURRENT_SOURCE_DIR}/**
++  ${CMAKE_CURRENT_SOURCE_DIR}/*
+ )
+ # Filter out files
+ foreach(entry ${scratch_subdirectories})

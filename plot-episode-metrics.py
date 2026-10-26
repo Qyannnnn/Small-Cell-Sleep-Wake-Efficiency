@@ -2,7 +2,7 @@
 efficiency, SINR and energy use, for every agent of a final run, with the always-ACTIVE baseline on the same episodes
 (run-training-baseline.py) where available.
 
-Per episode the values are network level: mean over the 7 SBSs and 128 steps (reward terms, SINR while serving) or
+Per episode the values are network level: mean over the SBSs and 128 steps (reward terms, SINR while serving) or
 totals over them (drop = dropped / (delivered + dropped); energy efficiency = delivered bits / SBS energy).
 Lines = mean over the training seeds of a 25-episode moving average; band = range over the seeds.
 Note: the training load is drawn from U(0.3, 2.0) every episode, so episode values move with the load; the baseline
@@ -10,7 +10,7 @@ line runs the same loads and traffic, which makes the agent-vs-baseline gap the 
 
 Usage: python3 plot-episode-metrics.py --final-dir results/final-v9-wl3_<time> [--baseline-dir results/training-baseline_<time>]
 Writes <final-dir>/csv/training_episode_metrics.csv and <final-dir>/graphs/20_episode_*.png"""
-import argparse, csv, io, subprocess
+import argparse, csv, io, json, subprocess
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -133,7 +133,9 @@ if __name__ == '__main__':
         data[r['method']][r['seed']].append(r)
     G = FIN / 'graphs'
     made = []
-    for k, name, desc in [('E', 'energy', 'E = (22.7 W - P) / 22.7 W, weight +1'), ('R', 'throughput', 'R = min(1, Mbps / 75), weight +1'),
+    cfg0 = json.loads(next(p for p in sorted((FIN / 'training').glob('*-seed*/config.json'))).read_text())
+    rref = cfg0.get('throughput_reference_mbps', 75)
+    for k, name, desc in [('E', 'energy', 'E = (22.7 W - P) / 22.7 W, weight +1'), ('R', 'throughput', f'R = min(1, Mbps / {rref:g}), weight +1'),
                           ('L', 'packet_loss', 'L = dropped / (served + dropped), weight -3'), ('D', 'delay', 'D = min(1, delay / 50 ms), weight -1'),
                           ('C', 'switching', 'C = 1 when a mode change starts, weight -0.2')]:
         made.append(figure(data, k, f'Reward term {k} (mean per SBS per step)', f'Reward term {k} during training: {desc}',

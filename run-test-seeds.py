@@ -16,10 +16,10 @@ from pathlib import Path
 import numpy as np
 
 import code_version
+import envs
 
 HERE = Path(__file__).resolve().parent
 PY = sys.executable
-COMMON = ['--backend', 'nr', '--agents', '7', '--sbs', '7', '--ues-per-sbs', '2', '--steps', '128', '--mbs-offload']
 spec = importlib.util.spec_from_file_location('pem', HERE / 'plot-episode-metrics.py'); pem = importlib.util.module_from_spec(spec)
 sys.modules['pem'] = pem  # so worker processes can find pem.per_episode
 spec.loader.exec_module(pem)
@@ -32,7 +32,10 @@ ap.add_argument('--base', type=int, default=91000, help='Simulator seed of test 
 ap.add_argument('--low', type=float, default=0.1); ap.add_argument('--high', type=float, default=1.0)
 ap.add_argument('--parallel', type=int, default=18)
 ap.add_argument('--plots-only', action='store_true')
+ap.add_argument('--env', default='v9', choices=list(envs.ENVS), help='Network set-up of the final run (envs.py)')
 args = ap.parse_args()
+COMMON = envs.ENVS[args.env]['args']
+NSBS = envs.ENVS[args.env]['sbs']
 FIN = args.final_dir.resolve()
 OUT = (args.output or HERE / 'results' / f'test-seeds-{FIN.name.split("_")[0].replace("final-", "")}_{time.strftime("%Y%m%d-%H%M")}').resolve()
 for sub in ('evaluation', 'csv', 'graphs'):
@@ -51,10 +54,10 @@ TEST = OUT / 'test-set.csv'
 if not TEST.exists():
     rng = np.random.default_rng(args.base)
     with open(TEST, 'w', newline='') as f:
-        w = csv.writer(f); w.writerow(['day', 'slot', 'time', 'mean_load'] + [f'sbs{i}' for i in range(7)] + ['simulator_seed'])
+        w = csv.writer(f); w.writerow(['day', 'slot', 'time', 'mean_load'] + [f'sbs{i}' for i in range(NSBS)] + ['simulator_seed'])
         for k in range(args.n):
             L = float(rng.uniform(args.low, args.high))
-            w.writerow(['test', k, f'test seed {k + 1}', repr(L)] + [repr(L * (.7 + .1 * i)) for i in range(7)] + [args.base + k])
+            w.writerow(['test', k, f'test seed {k + 1}', repr(L)] + [repr(x) for x in envs.sbs_loads(args.env, L)] + [args.base + k])
 
 runs = [(p.name.rsplit('-seed', 1)[0], p.name.rsplit('-seed', 1)[1], p) for p in sorted((FIN / 'training').glob('*-seed*'))
         if p.is_dir() and (p / 'summary.json').exists()]
@@ -102,7 +105,7 @@ by = defaultdict(lambda: defaultdict(dict))  # method -> test seed -> training s
 for r in rows:
     by[r['method']][r['test_seed']][r['seed']] = r
 base = {k: v[''] for k, v in by['always-active'].items()}
-summary, txt = [], [f'{args.n} test seeds, {LOADTXT} per test seed; per model and test seed: one 128 ms episode, 7 SBSs.',
+summary, txt = [], [f'{args.n} test seeds, {LOADTXT} per test seed; per model and test seed: one 128 ms episode, {NSBS} SBSs.',
                     'mean over test seeds (of the mean over training seeds); sd_test = spread over test seeds; sd_train = spread of the',
                     'training-seed means; energy saving = 1 - SBS power / always ACTIVE power on the same test seed.', '']
 for m in pem.LABEL:

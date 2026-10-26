@@ -53,13 +53,13 @@ public:
   const auto& r=it->second; double delay=ns3::Simulator::Now().GetSeconds()-r.arrival;
   Event(delay<deadline?"rx_on_time":"rx_late",r.sbs,r.ue,key,delay,tracked?1:0);
  }
- void Sinr(uint32_t ue,uint32_t ues,uint16_t cell,uint16_t rnti,double linear,uint16_t bwp,uint8_t stream) {
-  sinrs<<ns3::Simulator::Now().GetSeconds()<<','<<ue/ues<<','<<ue<<','<<cell<<','<<rnti<<','<<bwp<<','<<unsigned(stream)<<','<<linear<<',';
+ void Sinr(uint32_t ue,uint32_t sbs,uint16_t cell,uint16_t rnti,double linear,uint16_t bwp,uint8_t stream) {
+  sinrs<<ns3::Simulator::Now().GetSeconds()<<','<<sbs<<','<<ue<<','<<cell<<','<<rnti<<','<<bwp<<','<<unsigned(stream)<<','<<linear<<',';
   if(linear>0)sinrs<<10*std::log10(linear);
   sinrs<<'\n';
  }
- void Tb(uint32_t ue,uint32_t ues,ns3::RxPacketTraceParams p) {
-  tbs<<ns3::Simulator::Now().GetSeconds()<<','<<ue/ues<<','<<ue<<','<<p.m_cellId<<','<<p.m_rnti<<','<<p.m_bwpId<<','<<unsigned(p.m_streamId)<<','<<p.m_tbSize<<','<<unsigned(p.m_mcs)<<','<<unsigned(p.m_rv)<<','<<p.m_sinr<<','<<p.m_sinrMin<<','<<p.m_tbler<<','<<p.m_corrupt<<','<<p.m_rbAssignedNum<<','<<unsigned(p.m_numSym)<<','<<unsigned(p.m_cqi)<<'\n';
+ void Tb(uint32_t ue,uint32_t sbs,ns3::RxPacketTraceParams p) {
+  tbs<<ns3::Simulator::Now().GetSeconds()<<','<<sbs<<','<<ue<<','<<p.m_cellId<<','<<p.m_rnti<<','<<p.m_bwpId<<','<<unsigned(p.m_streamId)<<','<<p.m_tbSize<<','<<unsigned(p.m_mcs)<<','<<unsigned(p.m_rv)<<','<<p.m_sinr<<','<<p.m_sinrMin<<','<<p.m_tbler<<','<<p.m_corrupt<<','<<p.m_rbAssignedNum<<','<<unsigned(p.m_numSym)<<','<<unsigned(p.m_cqi)<<'\n';
  }
  void Grant(uint32_t sbs,uint16_t rnti,uint8_t stream,uint8_t mcs,uint32_t rbg,uint32_t bytes,bool rejected) {
   grants<<ns3::Simulator::Now().GetSeconds()<<','<<sbs<<','<<rnti<<','<<unsigned(stream)<<','<<unsigned(mcs)<<','<<rbg<<','<<bytes<<','<<rejected<<'\n';

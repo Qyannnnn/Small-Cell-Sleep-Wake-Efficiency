@@ -14,10 +14,10 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import code_version
+import envs
 
 HERE = Path(__file__).resolve().parent
 PY = str(HERE / '.venv/bin/python') if (HERE / '.venv/bin/python').exists() else sys.executable
-COMMON = ['--backend', 'nr', '--agents', '7', '--sbs', '7', '--ues-per-sbs', '2', '--steps', '128', '--mbs-offload']
 TEST_LOADS = ['0.1', '0.3', '0.5', '1', '1.5', '2']  # CP2 Algorithm 2
 EVAL_SEED = '90000'  # unseen traffic: training seeds are 13.., 10013.., 20013..
 TRACE_SEED = '95000'
@@ -46,7 +46,9 @@ ap.add_argument('--grid-dir', type=Path, help='Grid-search folder (grid-search.p
 ap.add_argument('--output', type=Path)
 ap.add_argument('--name', default=None, help='Legacy folder prefix (<name>_<YYYYMMDD-HHMMSS>); default = next final-v<N>-<label>_<YYYYMMDD-HHMM>')
 ap.add_argument('--label', default='3agents', help='Short description in the folder name, e.g. 3agents, ddqn-sw05')
+ap.add_argument('--env', default='v9', choices=list(envs.ENVS), help='Simulated network set-up (envs.py): v9 = 7 SBS x 2 UEs, v10 = 5 SBS x 5-10 UEs')
 args = ap.parse_args()
+COMMON = envs.ENVS[args.env]['args']
 
 def next_version():
     """Long runs are numbered in sequence (final-v3, v4, v5, ...); see results/INDEX.txt."""

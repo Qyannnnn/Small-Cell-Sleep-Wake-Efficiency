@@ -7,6 +7,7 @@
 #include "ns3/lte-ue-rrc.h"
 #include "ns3/point-to-point-module.h"
 #include "nr-training-controller.h"
+#include <random>
 using namespace ns3;
 int main(int argc,char** argv) {
  uint32_t openGymPort=0;
@@ -16,17 +17,40 @@ int main(int argc,char** argv) {
  bool verifyGymSerialization=false;
  std::string sbsLoads;
  uint32_t numSbs=7,numUesPerSbs=2,steps=1000,seed=13; double load=1;
- // The 10 KB ns-3 default RLC buffer (about 8 packets) tail-drops the backlog an SBS releases
+ // Random layout (v10): each SBS gets U{uesMin..uesMax} UEs at a distance U(ueDistMin, ueDistMax) m and a uniform angle,
+ // drawn from the simulator seed (so every episode has its own layout). Traffic grows with the UEs: SBS i offers
+ // load * count_i / ueTrafficRef of the reference rate. uesMin = 0 keeps the fixed layout (uesPerSbs UEs at 15 m).
+ uint32_t uesMin=0,uesMax=0; double ueDistMin=10,ueDistMax=70,ueTrafficRef=10;
+ // Indoor UEs (3GPP O2I): share of UE links that are outdoor-to-indoor, which adds building penetration loss, and the
+ // share of those with the low-loss (vs high-loss) building model. 0 = all outdoor (ns-3 default, used up to v9).
+ double indoorShare=0,o2iLowLossShare=1;
+ double attachSeconds=0.5; // time for all UEs to attach before the first decision step and traffic
+ auto& refs=fyp::NrTrainingController::References(); // CP2 normalisation references (defaults = v9 layout) // The 10 KB ns-3 default RLC buffer (about 8 packets) tail-drops the backlog an SBS releases
  // on wake-up; use 1 MB. Still overridable, e.g. --ns3::LteRlcUm::MaxTxBufferSize=10240.
  Config::SetDefault("ns3::LteRlcUm::MaxTxBufferSize",UintegerValue(1024*1024));
  Config::SetDefault("ns3::LteRlcAm::MaxTxBufferSize",UintegerValue(1024*1024));
- CommandLine cmd; cmd.AddValue("verifyGymSerialization","Compare gym containers against pipe values without TCP",verifyGymSerialization); cmd.AddValue("diagnosticUngatedSleep","Diagnostic-only legacy user-plane sleep behavior",diagnosticUngatedSleep); cmd.AddValue("mbsOffload","Experimental dual-interface MBS NR fallback",mbsOffload); cmd.AddValue("mbsCapacity","MBS admitted outstanding packet limit",mbsCapacity); cmd.AddValue("mbsPacketsPerStep","MBS application send budget per 1 ms",mbsPacketsPerStep); cmd.AddValue("openGymPort","Optional ns3-gym port (0 uses stdio)",openGymPort); cmd.AddValue("numSbs","SBS count",numSbs); cmd.AddValue("uesPerSbs","UEs per SBS",numUesPerSbs); cmd.AddValue("steps","control steps",steps); cmd.AddValue("seed","seed",seed); cmd.AddValue("load","offered load",load); cmd.AddValue("sbsLoads","Optional comma-separated load factor per SBS (overrides load*(0.7+0.1 i))",sbsLoads); cmd.AddValue("diagnosticsPrefix","Optional CSV diagnostic prefix (empty disables)",diagnosticsPrefix); cmd.AddValue("diagnosticMcs0","Diagnostic-only MCS-0 control; requires diagnosticsPrefix",diagnosticMcs0); cmd.Parse(argc,argv);
+ CommandLine cmd; cmd.AddValue("verifyGymSerialization","Compare gym containers against pipe values without TCP",verifyGymSerialization); cmd.AddValue("diagnosticUngatedSleep","Diagnostic-only legacy user-plane sleep behavior",diagnosticUngatedSleep); cmd.AddValue("mbsOffload","Experimental dual-interface MBS NR fallback",mbsOffload); cmd.AddValue("mbsCapacity","MBS admitted outstanding packet limit",mbsCapacity); cmd.AddValue("mbsPacketsPerStep","MBS application send budget per 1 ms",mbsPacketsPerStep); cmd.AddValue("openGymPort","Optional ns3-gym port (0 uses stdio)",openGymPort); cmd.AddValue("numSbs","SBS count",numSbs); cmd.AddValue("uesPerSbs","UEs per SBS",numUesPerSbs); cmd.AddValue("steps","control steps",steps); cmd.AddValue("seed","seed",seed); cmd.AddValue("load","offered load",load); cmd.AddValue("sbsLoads","Optional comma-separated load factor per SBS (overrides load*(0.7+0.1 i))",sbsLoads); cmd.AddValue("diagnosticsPrefix","Optional CSV diagnostic prefix (empty disables)",diagnosticsPrefix); cmd.AddValue("diagnosticMcs0","Diagnostic-only MCS-0 control; requires diagnosticsPrefix",diagnosticMcs0); cmd.AddValue("uesMin","Random layout: minimum UEs per SBS (0 = fixed layout)",uesMin); cmd.AddValue("uesMax","Random layout: maximum UEs per SBS",uesMax); cmd.AddValue("ueDistMin","Random layout: minimum UE-SBS distance (m)",ueDistMin); cmd.AddValue("ueDistMax","Random layout: maximum UE-SBS distance (m)",ueDistMax); cmd.AddValue("ueTrafficRef","Random layout: UEs at which an SBS offers the reference load",ueTrafficRef); cmd.AddValue("indoorShare","Share of O2I (indoor) UE links, 3GPP building penetration loss (0 = all outdoor)",indoorShare); cmd.AddValue("o2iLowLossShare","Share of indoor links with the low-loss building model",o2iLowLossShare); cmd.AddValue("attachSeconds","Attach time before the first step and traffic (s)",attachSeconds); cmd.AddValue("trafficRef","CP2 traffic reference lambda_max (packets per step)",refs.traffic); cmd.AddValue("rRefMbps","CP2 throughput reference R_ref (Mbps); also the full-load point of the SBS power model",refs.throughputMbps); cmd.AddValue("sinrMinDb","CP2 SINR normalisation lower bound (dB)",refs.sinrMinDb); cmd.AddValue("sinrMaxDb","CP2 SINR normalisation upper bound (dB)",refs.sinrMaxDb); cmd.Parse(argc,argv);
+ NS_ABORT_MSG_IF(indoorShare<0||indoorShare>1||o2iLowLossShare<0||o2iLowLossShare>1,"indoorShare and o2iLowLossShare must be in [0, 1]");
+ // The MBS also attaches every UE (offloading), so with > 40 UEs in total it exceeds the 40 SRS slots of the default
+ // 40 ms SRS periodicity and RRC setup aborts ("could not find RNTI = 0"). 80 ms gives 80 slots per cell.
+ if(uesMin>0) Config::SetDefault("ns3::LteEnbRrc::SrsPeriodicity",UintegerValue(80));
+ if(indoorShare>0) {
+     Config::SetDefault("ns3::ThreeGppChannelConditionModel::O2iThreshold",DoubleValue(indoorShare));
+     Config::SetDefault("ns3::ThreeGppChannelConditionModel::O2iLowLossThreshold",DoubleValue(o2iLowLossShare));
+ }
  NS_ABORT_MSG_IF(numSbs==0||numSbs>7||numUesPerSbs==0||steps==0||load<=0,"invalid configuration");
  NS_ABORT_MSG_IF(diagnosticUngatedSleep&&diagnosticsPrefix.empty(),"Ungated sleep control requires diagnosticsPrefix");
  NS_ABORT_MSG_IF(mbsOffload && (!mbsCapacity||!mbsPacketsPerStep),"MBS capacity and budget must be positive");
  NS_ABORT_MSG_IF(diagnosticMcs0&&diagnosticsPrefix.empty(),"MCS-0 control requires diagnosticsPrefix");
  RngSeedManager::SetSeed(seed); RngSeedManager::SetRun(1);
- const uint32_t numMbs=1,numUes=numSbs*numUesPerSbs;
+ const bool randomUes=uesMin>0;
+ NS_ABORT_MSG_IF(randomUes&&(uesMax<uesMin||ueDistMin<1||ueDistMax<ueDistMin||ueTrafficRef<=0),"invalid random-UE configuration");
+ std::mt19937 layoutRng(seed*2654435761u+12345u); // layout depends only on the simulator seed
+ std::vector<uint32_t> ueCounts(numSbs,numUesPerSbs);
+ if(randomUes) for(auto& c:ueCounts) c=std::uniform_int_distribution<uint32_t>(uesMin,uesMax)(layoutRng);
+ std::vector<uint32_t> ueHome; // UEs grouped by SBS: ueHome[ue] = its SBS
+ for(uint32_t i=0;i<numSbs;i++) for(uint32_t k=0;k<ueCounts[i];k++) ueHome.push_back(i);
+ const uint32_t numMbs=1,numUes=ueHome.size();
     NodeContainer mbsNodes;
     mbsNodes.Create(numMbs);
 
@@ -68,8 +92,13 @@ int main(int argc,char** argv) {
 
     for (uint32_t i = 0; i < numSbs; ++i)
     {
-        sbsNodes.Get(i)->GetObject<MobilityModel>()
-            ->SetPosition(sbsPositions[i]);
+        Vector p = sbsPositions[i];
+        if (numSbs == 5) // v10: regular pentagon, 100 m from the MBS (about 118 m between neighbouring SBSs)
+        {
+            const double a = 3.14159265358979323846 * (0.5 + 2.0 * i / 5.0);
+            p = Vector(100.0 * std::cos(a), 100.0 * std::sin(a), 10.0);
+        }
+        sbsNodes.Get(i)->GetObject<MobilityModel>()->SetPosition(p);
     }
 
     std::cout << "Base station positions configured."
@@ -89,25 +118,25 @@ int main(int argc,char** argv) {
     // For each SBS area:
     //   10 UEs at radius 15 m
     //   10 UEs at radius 30 m
-    for (uint32_t sbs = 0; sbs < numSbs; ++sbs)
+    for (uint32_t sbs = 0, ueIndex = 0; sbs < numSbs; ++sbs)
     {
         Vector sbsPosition =
             sbsNodes.Get(sbs)
                 ->GetObject<MobilityModel>()
                 ->GetPosition();
 
-        for (uint32_t ue = 0; ue < numUesPerSbs; ++ue)
+        for (uint32_t ue = 0; ue < ueCounts[sbs]; ++ue, ++ueIndex)
         {
-            const uint32_t ueIndex =
-                sbs * numUesPerSbs + ue;
-
             const uint32_t positionOnRing = ue % 10;
 
-            const double radius =
-                (ue < 10) ? 15.0 : 30.0;
+            // Fixed layout: rings at 15 m / 30 m. Random layout: U(ueDistMin, ueDistMax) m, uniform angle.
+            const double radius = randomUes
+                ? std::uniform_real_distribution<double>(ueDistMin, ueDistMax)(layoutRng)
+                : ((ue < 10) ? 15.0 : 30.0);
 
-            const double angle =
-                2.0 * pi * positionOnRing / 10.0;
+            const double angle = randomUes
+                ? std::uniform_real_distribution<double>(0.0, 2.0 * pi)(layoutRng)
+                : 2.0 * pi * positionOnRing / 10.0;
 
             const double x =
                 sbsPosition.x + radius * std::cos(angle);
@@ -118,6 +147,7 @@ int main(int argc,char** argv) {
             ueNodes.Get(ueIndex)
                 ->GetObject<MobilityModel>()
                 ->SetPosition(Vector(x, y, 1.5));
+            std::cerr << "UE_POS ue=" << ueIndex << " sbs=" << sbs << " dist_m=" << radius << '\n';
         }
     }
 
@@ -350,13 +380,19 @@ int main(int argc,char** argv) {
     }
 
     // Explicit owner association; strongest-RSRP dynamic reassociation is future work.
-    for (uint32_t i=0;i<numUes;i++) nrHelper->AttachToEnb(ueNetDev.Get(i),gnbNetDev.Get(i/numUesPerSbs+1));
+    for (uint32_t i=0;i<numUes;i++) nrHelper->AttachToEnb(ueNetDev.Get(i),gnbNetDev.Get(ueHome[i]+1));
     if(mbsOffload) for(uint32_t i=0;i<numUes;i++) nrHelper->AttachToEnb(mbsUeNetDev.Get(i),gnbNetDev.Get(0));
-    fyp::NrTrainingController controller(numSbs,numUesPerSbs,steps,load);
-    if(!sbsLoads.empty()) {
-        std::vector<double> loads; std::stringstream ss(sbsLoads); std::string item;
-        while(std::getline(ss,item,',')) loads.push_back(std::stod(item));
-        controller.SetSbsLoads(loads);
+    fyp::NrTrainingController controller(numSbs,ueCounts,steps,load);
+    {
+        std::vector<double> loads;
+        if(!sbsLoads.empty()) { std::stringstream ss(sbsLoads); std::string item; while(std::getline(ss,item,',')) loads.push_back(std::stod(item)); }
+        if(randomUes) { // more UEs, more traffic: scale each SBS's load by its UE count
+            if(loads.empty()) loads.assign(numSbs,load);
+            NS_ABORT_MSG_IF(loads.size()!=numSbs,"sbsLoads needs one value per SBS");
+            for(uint32_t i=0;i<numSbs;i++) loads[i]*=double(ueCounts[i])/ueTrafficRef;
+        }
+        if(!loads.empty()) controller.SetSbsLoads(loads);
+        std::cout << "UE layout:"; for(uint32_t i=0;i<numSbs;i++) std::cout << " sbs" << i << "=" << ueCounts[i] << "UEs/load" << (loads.empty()?load*(.7+.1*i):loads[i]); std::cout << std::endl;
     }
     if(openGymPort)controller.ConfigureGym(openGymPort);
     if(!diagnosticsPrefix.empty())controller.ConfigureDiagnostics(diagnosticsPrefix);
@@ -391,8 +427,8 @@ int main(int argc,char** argv) {
     std::cout << "UE attachment initiated."
               << std::endl;
 
-    Simulator::Schedule(Seconds(.5),&fyp::NrTrainingController::Start,&controller);
-    Simulator::Stop(Seconds(.5+steps*.001+.001));
+    Simulator::Schedule(Seconds(attachSeconds),&fyp::NrTrainingController::Start,&controller);
+    Simulator::Stop(Seconds(attachSeconds+steps*.001+.001));
     Simulator::Run();
     if(controller.HasDiagnostics()) {
         std::ofstream mapping(diagnosticsPrefix+"-ue-mapping.csv");
@@ -401,7 +437,7 @@ int main(int argc,char** argv) {
         for(uint32_t i=0;i<numUes;i++) {
             auto ue=DynamicCast<NrUeNetDevice>(ueNetDev.Get(i));
             auto rrc=ue->GetRrc();
-            mapping<<i<<','<<i/numUesPerSbs<<','<<ueIpIface.GetAddress(i)<<','<<DynamicCast<NrGnbNetDevice>(gnbNetDev.Get(i/numUesPerSbs+1))->GetCellId()<<','<<ue->GetCellId()<<','<<rrc->GetCellId()<<','<<rrc->GetRnti()<<','<<rrc->GetState();
+            mapping<<i<<','<<ueHome[i]<<','<<ueIpIface.GetAddress(i)<<','<<DynamicCast<NrGnbNetDevice>(gnbNetDev.Get(ueHome[i]+1))->GetCellId()<<','<<ue->GetCellId()<<','<<rrc->GetCellId()<<','<<rrc->GetRnti()<<','<<rrc->GetState();
             if(mbsOffload)mapping<<','<<mbsUeIps.GetAddress(i)<<','<<DynamicCast<NrUeNetDevice>(mbsUeNetDev.Get(i))->GetRrc()->GetCellId();
             else mapping<<",,";
             mapping<<'\n';

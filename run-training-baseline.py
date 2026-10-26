@@ -13,15 +13,18 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import code_version
+import envs
 
 HERE = Path(__file__).resolve().parent
 PY = sys.executable
-COMMON = ['--backend', 'nr', '--agents', '7', '--sbs', '7', '--ues-per-sbs', '2', '--steps', '128', '--mbs-offload']
 ap = argparse.ArgumentParser()
 ap.add_argument('--final-dir', type=Path, required=True)
 ap.add_argument('--output', type=Path)
 ap.add_argument('--parallel', type=int, default=5)
+ap.add_argument('--env', default='v9', choices=list(envs.ENVS), help='Network set-up of the final run (envs.py)')
 args = ap.parse_args()
+COMMON = envs.ENVS[args.env]['args']
+NSBS = envs.ENVS[args.env]['sbs']
 FIN = args.final_dir.resolve()
 OUT = (args.output or HERE / 'results' / f'training-baseline_{time.strftime("%Y%m%d-%H%M")}').resolve()
 (OUT / 'traces').mkdir(parents=True, exist_ok=True)
@@ -46,10 +49,10 @@ def make_trace(seed):
     path = OUT / 'traces' / f'training-loads-seed{seed}.csv'
     with open(path, 'w', newline='') as f:
         w = csv.writer(f)
-        w.writerow(['day', 'slot', 'time', 'mean_load'] + [f'sbs{i}' for i in range(7)])
+        w.writerow(['day', 'slot', 'time', 'mean_load'] + [f'sbs{i}' for i in range(NSBS)])
         for e in sorted(loads):
             L = float(loads[e])
-            w.writerow(['training', e, f'episode {e}', loads[e]] + [repr(L * (.7 + .1 * i)) for i in range(7)])  # simulator default split
+            w.writerow(['training', e, f'episode {e}', loads[e]] + [repr(x) for x in envs.sbs_loads(args.env, L)])  # same per-SBS loads as training
     return path, len(loads)
 
 
