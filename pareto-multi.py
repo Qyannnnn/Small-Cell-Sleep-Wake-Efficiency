@@ -29,7 +29,7 @@ TERMS = [('E', 'Energy E', +1), ('R', 'Throughput R', +1), ('L', 'Packet loss L'
 
 ap = argparse.ArgumentParser()
 ap.add_argument('--finals', nargs='+', type=Path, required=True)
-ap.add_argument('--grid-points', type=Path, required=True)
+ap.add_argument('--grid-points', type=Path, help='pareto_points.csv of pareto-frontier.py (grid models); without it the 3D grid frontier is skipped')
 ap.add_argument('--output', type=Path, required=True)
 args = ap.parse_args()
 OUT = args.output.resolve()
@@ -151,44 +151,45 @@ ax5.legend(loc='upper left', fontsize=8.5)
 fig.tight_layout(); fig.savefig(OUT / 'graphs' / '25_pareto_5objectives_3d.png', dpi=150); plt.close(fig)
 
 # ---------- 2. 3D frontier over the grid models ----------
-pts = list(csv.DictReader(open(args.grid_points)))
-for p in pts:
-    for k in ('saving_pct', 'drop_pct', 'delay_ms'):
-        p[k] = float(p[k])
+if args.grid_points:
+    pts = list(csv.DictReader(open(args.grid_points)))
+    for p in pts:
+        for k in ('saving_pct', 'drop_pct', 'delay_ms'):
+            p[k] = float(p[k])
 
 
-def dom3(p, q):
-    ge = q['saving_pct'] >= p['saving_pct'] and q['drop_pct'] <= p['drop_pct'] and q['delay_ms'] <= p['delay_ms']
-    gt = q['saving_pct'] > p['saving_pct'] or q['drop_pct'] < p['drop_pct'] or q['delay_ms'] < p['delay_ms']
-    return ge and gt
+    def dom3(p, q):
+        ge = q['saving_pct'] >= p['saving_pct'] and q['drop_pct'] <= p['drop_pct'] and q['delay_ms'] <= p['delay_ms']
+        gt = q['saving_pct'] > p['saving_pct'] or q['drop_pct'] < p['drop_pct'] or q['delay_ms'] < p['delay_ms']
+        return ge and gt
 
 
-front = [p for p in pts if not any(dom3(p, q) for q in pts if q is not p)]
-X = np.array([[p['drop_pct'], p['delay_ms']] for p in front]); Z = np.array([p['saving_pct'] for p in front])
-A = np.c_[np.ones(len(X)), X[:, 0], X[:, 1], X[:, 0] ** 2, X[:, 1] ** 2, X[:, 0] * X[:, 1]]
-coef, *_ = np.linalg.lstsq(A, Z, rcond=None)
-r2 = 1 - np.sum((A @ coef - Z) ** 2) / np.sum((Z - Z.mean()) ** 2)
-GC = {'ddqn': '#1f77b4', 'ppo': '#2ca02c', 'qlearning': '#9467bd'}
-fig = plt.figure(figsize=(11, 8.2)); ax3 = fig.add_subplot(111, projection='3d')
-gx, gy = np.meshgrid(np.linspace(0, X[:, 0].max(), 30), np.linspace(X[:, 1].min(), X[:, 1].max(), 30))
-gz = coef[0] + coef[1] * gx + coef[2] * gy + coef[3] * gx ** 2 + coef[4] * gy ** 2 + coef[5] * gx * gy
-# draw the fit only near frontier models (no extrapolation into empty corners): distance in axis-range units
-sx, sy = np.ptp(X[:, 0]) or 1, np.ptp(X[:, 1]) or 1
-near = np.min(np.hypot((gx[..., None] - X[:, 0]) / sx, (gy[..., None] - X[:, 1]) / sy), axis=-1) < 0.12
-gz = np.where(near, np.clip(gz, -5, 70), np.nan)
-surf = ax3.plot_surface(gx, gy, gz, cmap='viridis', alpha=.35, edgecolor=(.3, .3, .3, .3), linewidth=.3, vmin=0, vmax=60)
-for a, lab in (('ddqn', 'DDQN'), ('ppo', 'PPO'), ('qlearning', 'Q-learning')):
-    pa = [p for p in pts if p['algo'] == a]
-    fa = [p for p in pa if p in front]
-    ax3.scatter([p['drop_pct'] for p in pa], [p['delay_ms'] for p in pa], [p['saving_pct'] for p in pa], color=GC[a], s=10, alpha=.3)
-    ax3.scatter([p['drop_pct'] for p in fa], [p['delay_ms'] for p in fa], [p['saving_pct'] for p in fa], color=GC[a], s=46,
-                edgecolor='black', linewidth=.6, label=f'{lab}: {len(fa)} of {len(pa)} on the 3D frontier')
-ax3.set_xlabel('Packet drop (%)'); ax3.set_ylabel('Delay (ms)'); ax3.set_zlabel('SBS energy saving (%)')
-ax3.view_init(elev=22, azim=-128)
-ax3.set_title(f'3D Pareto frontier: {len(pts)} grid models (validation loads 0.1-1.0); big dots = not dominated on\n'
-              f'saving, drop and delay together; surface = quadratic fit through them (R² = {r2:.2f}), drawn only near them', fontsize=10)
-ax3.legend(loc='upper left', fontsize=8.5)
-fig.tight_layout(); fig.savefig(OUT / 'graphs' / '24_pareto_3d.png', dpi=150); plt.close(fig)
+    front = [p for p in pts if not any(dom3(p, q) for q in pts if q is not p)]
+    X = np.array([[p['drop_pct'], p['delay_ms']] for p in front]); Z = np.array([p['saving_pct'] for p in front])
+    A = np.c_[np.ones(len(X)), X[:, 0], X[:, 1], X[:, 0] ** 2, X[:, 1] ** 2, X[:, 0] * X[:, 1]]
+    coef, *_ = np.linalg.lstsq(A, Z, rcond=None)
+    r2 = 1 - np.sum((A @ coef - Z) ** 2) / np.sum((Z - Z.mean()) ** 2)
+    GC = {'ddqn': '#1f77b4', 'ppo': '#2ca02c', 'qlearning': '#9467bd'}
+    fig = plt.figure(figsize=(11, 8.2)); ax3 = fig.add_subplot(111, projection='3d')
+    gx, gy = np.meshgrid(np.linspace(0, X[:, 0].max(), 30), np.linspace(X[:, 1].min(), X[:, 1].max(), 30))
+    gz = coef[0] + coef[1] * gx + coef[2] * gy + coef[3] * gx ** 2 + coef[4] * gy ** 2 + coef[5] * gx * gy
+    # draw the fit only near frontier models (no extrapolation into empty corners): distance in axis-range units
+    sx, sy = np.ptp(X[:, 0]) or 1, np.ptp(X[:, 1]) or 1
+    near = np.min(np.hypot((gx[..., None] - X[:, 0]) / sx, (gy[..., None] - X[:, 1]) / sy), axis=-1) < 0.12
+    gz = np.where(near, np.clip(gz, -5, 70), np.nan)
+    surf = ax3.plot_surface(gx, gy, gz, cmap='viridis', alpha=.35, edgecolor=(.3, .3, .3, .3), linewidth=.3, vmin=0, vmax=60)
+    for a, lab in (('ddqn', 'DDQN'), ('ppo', 'PPO'), ('qlearning', 'Q-learning')):
+        pa = [p for p in pts if p['algo'] == a]
+        fa = [p for p in pa if p in front]
+        ax3.scatter([p['drop_pct'] for p in pa], [p['delay_ms'] for p in pa], [p['saving_pct'] for p in pa], color=GC[a], s=10, alpha=.3)
+        ax3.scatter([p['drop_pct'] for p in fa], [p['delay_ms'] for p in fa], [p['saving_pct'] for p in fa], color=GC[a], s=46,
+                    edgecolor='black', linewidth=.6, label=f'{lab}: {len(fa)} of {len(pa)} on the 3D frontier')
+    ax3.set_xlabel('Packet drop (%)'); ax3.set_ylabel('Delay (ms)'); ax3.set_zlabel('SBS energy saving (%)')
+    ax3.view_init(elev=22, azim=-128)
+    ax3.set_title(f'3D Pareto frontier: {len(pts)} grid models (validation loads 0.1-1.0); big dots = not dominated on\n'
+                  f'saving, drop and delay together; surface = quadratic fit through them (R² = {r2:.2f}), drawn only near them', fontsize=10)
+    ax3.legend(loc='upper left', fontsize=8.5)
+    fig.tight_layout(); fig.savefig(OUT / 'graphs' / '24_pareto_3d.png', dpi=150); plt.close(fig)
 
 # ---------- summary ----------
 txt = [f'PARALLEL COORDINATES: {len(learn)} distinct trained models from {", ".join(n_runs)}; exact mean reward terms on the synthetic',
@@ -200,7 +201,8 @@ cnt = defaultdict(lambda: [0, 0])
 for m in learn:
     cnt[m['method']][0] += 1; cnt[m['method']][1] += m['pareto_5terms']
 txt += ['', 'per method: models / not dominated on the 5 terms'] + [f'  {k:14s} {v[0]:3d} / {v[1]}' for k, v in cnt.items()]
-txt += ['', f'3D FRONTIER (grid models, saving vs drop vs delay): {len(front)} of {len(pts)} not dominated; quadratic fit R² = {r2:.2f}']
-for a in ('ddqn', 'ppo', 'qlearning'):
-    txt.append(f"  {a:10s} {sum(p['algo'] == a for p in front)} of {sum(p['algo'] == a for p in pts)}")
+if args.grid_points:
+    txt += ['', f'3D FRONTIER (grid models, saving vs drop vs delay): {len(front)} of {len(pts)} not dominated; quadratic fit R² = {r2:.2f}']
+    for a in ('ddqn', 'ppo', 'qlearning'):
+        txt.append(f"  {a:10s} {sum(p['algo'] == a for p in front)} of {sum(p['algo'] == a for p in pts)}")
 (OUT / 'summary_multi.txt').write_text('\n'.join(txt) + '\n'); print('\n'.join(txt))
