@@ -80,13 +80,14 @@ class NrTrainingController {
  std::unique_ptr<NrPacketDiagnostics> diagnostics;
  static AsmEnvironment::Config Config(uint32_t n,uint32_t u) {
   AsmEnvironment::Config c; c.numSbs=n; c.uesPerSbs=u; c.arrivalsPerSbsAtLoad1=0; c.sbsCapacityPerStep=0; c.mbsCapacityPerStep=0;
-  const auto& r=References(); c.trafficReference=r.traffic; c.throughputReferenceMbps=r.throughputMbps; c.sinrMinDb=r.sinrMinDb; c.sinrMaxDb=r.sinrMaxDb;
+  const auto& r=References(); c.trafficReference=r.traffic; c.throughputReferenceMbps=r.throughputMbps; c.sinrMinDb=r.sinrMinDb; c.sinrMaxDb=r.sinrMaxDb; c.qMax=r.qMax;
   return c;
  }
 public:
  // Normalisation references of the CP2 state and reward (CP2 gives no values; calibrated from measurements of each
  // network layout). Defaults = the v9 layout (7 SBS x 2 UEs). Set before constructing the controller.
- struct Refs { double traffic=15.0,throughputMbps=75.0,sinrMinDb=40.0,sinrMaxDb=80.0; };
+ // qMax = CP2 Q_i^max (packets owned by an SBS, including those inside its NR stack).
+ struct Refs { double traffic=15.0,throughputMbps=75.0,sinrMinDb=40.0,sinrMaxDb=80.0; uint32_t qMax=100; };
  static Refs& References() { static Refs r; return r; }
 private:
  uint32_t Backlog(uint32_t i) const { uint32_t k=0; for(const auto& [key,r]:pending)if(r.owner==i)++k; return k; }
@@ -189,7 +190,7 @@ private:
    auto c=Components(i);for(uint32_t j=0;j<5;j++) {if(i||j)output<<',';output<<c[j];}
   }
   output<<"],\"metrics\":[";
-  for(uint32_t i=0;i<n;i++) { if(i)output<<','; const auto& s=stats[i]; output<<"{\"sinr_db\":"<<(sinrLinear[i]>0?std::to_string(10*std::log10(sinrLinear[i])):"null")<<",\"sinr_samples\":"<<sinrSamples[i]<<",\"delivered_packets\":"<<s.delivered<<",\"sbs_delivered_packets\":"<<s.sbsDelivered<<",\"mbs_delivered_packets\":"<<s.mbsDelivered<<",\"radio_available\":"<<(radioAvailable[i]?1:0)<<",\"arrivals\":"<<s.arrivals<<",\"drops\":"<<s.overflow+s.expiry<<",\"waiting\":"<<Backlog(i)<<",\"sbs_buffer\":"<<SbsBuffer(i)<<",\"power_w\":"<<power[i]<<",\"queue_start\":"<<s.start<<",\"delivered_delay_sum_s\":"<<s.delaySum<<",\"waiting_age_sum_s\":"<<WaitingAge(i)<<",\"transition_s\":"<<fsm.GetSbs(i).transitionTimeThisStep<<",\"switch_initiated\":"<<switchingCost[i]<<'}'; }
+  for(uint32_t i=0;i<n;i++) { if(i)output<<','; const auto& s=stats[i]; output<<"{\"sinr_db\":"<<(sinrLinear[i]>0?std::to_string(10*std::log10(sinrLinear[i])):"null")<<",\"sinr_samples\":"<<sinrSamples[i]<<",\"delivered_packets\":"<<s.delivered<<",\"sbs_delivered_packets\":"<<s.sbsDelivered<<",\"mbs_delivered_packets\":"<<s.mbsDelivered<<",\"radio_available\":"<<(radioAvailable[i]?1:0)<<",\"arrivals\":"<<s.arrivals<<",\"drops\":"<<s.overflow+s.expiry<<",\"overflow\":"<<s.overflow<<",\"expiry\":"<<s.expiry<<",\"waiting\":"<<Backlog(i)<<",\"sbs_buffer\":"<<SbsBuffer(i)<<",\"power_w\":"<<power[i]<<",\"queue_start\":"<<s.start<<",\"delivered_delay_sum_s\":"<<s.delaySum<<",\"waiting_age_sum_s\":"<<WaitingAge(i)<<",\"transition_s\":"<<fsm.GetSbs(i).transitionTimeThisStep<<",\"switch_initiated\":"<<switchingCost[i]<<'}'; }
   output<<"],\"totals\":{\"generated\":"<<totalGenerated<<",\"delivered\":"<<totalDelivered<<",\"dropped\":"<<totalDropped<<",\"waiting\":"<<pending.size()<<",\"late_rx_ignored\":"<<late<<"},\"mbs\":{\"enabled\":"<<(mbsQueue?"true":"false")<<",\"admitted\":"<<mbsAdmitted<<",\"eligible_arrivals\":"<<mbsEligible<<",\"send_attempts\":"<<mbsAttempts<<",\"send_accepted\":"<<mbsAccepted<<",\"delivered\":"<<mbsDelivered<<",\"expired\":"<<mbsExpired<<",\"occupancy\":"<<(mbsQueue?mbsQueue->Occupancy():0)<<",\"queue_waiting\":"<<(mbsQueue?mbsQueue->Waiting():0)<<",\"free_fraction\":"<<MbsFree()<<",\"radio_frames\":"<<mbsRadioFrames<<",\"modeled_power_w\":"<<mbsPower<<",\"modeled_energy_j\":"<<mbsEnergy<<"}}";
   snapshot=output.str().substr(5);
   if(gym) gym->NotifyCurrentState(); else std::cout<<output.str()<<std::endl;

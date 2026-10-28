@@ -75,6 +75,13 @@ PRESETS = {
                'ppo': {'gamma': '0.99', 'lr': '0.001', 'rollout': '512', 'entropy': '0.001'}},
         seeds=['13', '10013'], val_loads=['0.1', '0.3', '0.7', '1', '1.5'], select=['0.1', '0.3', '0.7', '1'], robust='1.5',
         tau=0.02, robust_margin=0.02, rule='every-seed-every-load'),
+    # v12wl: the same w_L sweep for the v12 network (run with --env v12: 100 MHz SBS carrier, v9-like traffic per SBS).
+    'v12wl': dict(
+        grids={'ddqn': {'w_loss': ['3', '6', '10', '20']}, 'ppo': {'w_loss': ['3', '6', '10', '20']}},
+        fixed={'ddqn': {'gamma': '0.99', 'lr': '0.0005', 'epsilon_horizon': '20000', 'target_sync': '200'},
+               'ppo': {'gamma': '0.99', 'lr': '0.001', 'rollout': '512', 'entropy': '0.001'}},
+        seeds=['13', '10013'], val_loads=['0.1', '0.3', '0.7', '1', '1.5'], select=['0.1', '0.3', '0.7', '1'], robust='1.5',
+        tau=0.02, robust_margin=0.02, rule='every-seed-every-load'),
 }
 # Grid name -> trainer option ('w_loss' becomes the third reward weight).
 FLAG = {'lr': '--lr', 'alpha': '--lr', 'gamma': '--gamma', 'epsilon_horizon': '--epsilon-horizon', 'target_sync': '--target-sync',

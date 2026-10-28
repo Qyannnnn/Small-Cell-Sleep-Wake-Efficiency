@@ -25,15 +25,26 @@ int main(int argc,char** argv) {
  // share of those with the low-loss (vs high-loss) building model. 0 = all outdoor (ns-3 default, used up to v9).
  double indoorShare=0,o2iLowLossShare=1;
  double attachSeconds=0.5; // time for all UEs to attach before the first decision step and traffic
+ std::string scheduler="tdma-rr"; // NR MAC scheduler: tdma-rr (up to v9), ofdma-rr, ofdma-pf
+ // Antenna array side (rows = columns) of every gNB and UE; ns-3 default 4 (4x4, used up to v9). With ideal per-UE
+ // beams 5G-LENA serves one beam per symbol, so many lightly loaded UEs each get whole slots; 1 = single element
+ // (no beamforming gain): all UEs share the beam and OFDMA can serve several per slot.
+ uint32_t antennaSide=4;
+ // v10 pentagon radius (m) of the five SBSs around the MBS; 100 gives about 118 m between neighbouring SBSs.
+ double sbsRing=100.0;
+ // SBS carrier bandwidth (MHz) at 3.5 GHz; 20 up to v9. The MBS fallback carrier stays 20 MHz at 3.6 GHz.
+ double sbsBandwidthMhz=20;
  auto& refs=fyp::NrTrainingController::References(); // CP2 normalisation references (defaults = v9 layout) // The 10 KB ns-3 default RLC buffer (about 8 packets) tail-drops the backlog an SBS releases
  // on wake-up; use 1 MB. Still overridable, e.g. --ns3::LteRlcUm::MaxTxBufferSize=10240.
  Config::SetDefault("ns3::LteRlcUm::MaxTxBufferSize",UintegerValue(1024*1024));
  Config::SetDefault("ns3::LteRlcAm::MaxTxBufferSize",UintegerValue(1024*1024));
- CommandLine cmd; cmd.AddValue("verifyGymSerialization","Compare gym containers against pipe values without TCP",verifyGymSerialization); cmd.AddValue("diagnosticUngatedSleep","Diagnostic-only legacy user-plane sleep behavior",diagnosticUngatedSleep); cmd.AddValue("mbsOffload","Experimental dual-interface MBS NR fallback",mbsOffload); cmd.AddValue("mbsCapacity","MBS admitted outstanding packet limit",mbsCapacity); cmd.AddValue("mbsPacketsPerStep","MBS application send budget per 1 ms",mbsPacketsPerStep); cmd.AddValue("openGymPort","Optional ns3-gym port (0 uses stdio)",openGymPort); cmd.AddValue("numSbs","SBS count",numSbs); cmd.AddValue("uesPerSbs","UEs per SBS",numUesPerSbs); cmd.AddValue("steps","control steps",steps); cmd.AddValue("seed","seed",seed); cmd.AddValue("load","offered load",load); cmd.AddValue("sbsLoads","Optional comma-separated load factor per SBS (overrides load*(0.7+0.1 i))",sbsLoads); cmd.AddValue("diagnosticsPrefix","Optional CSV diagnostic prefix (empty disables)",diagnosticsPrefix); cmd.AddValue("diagnosticMcs0","Diagnostic-only MCS-0 control; requires diagnosticsPrefix",diagnosticMcs0); cmd.AddValue("uesMin","Random layout: minimum UEs per SBS (0 = fixed layout)",uesMin); cmd.AddValue("uesMax","Random layout: maximum UEs per SBS",uesMax); cmd.AddValue("ueDistMin","Random layout: minimum UE-SBS distance (m)",ueDistMin); cmd.AddValue("ueDistMax","Random layout: maximum UE-SBS distance (m)",ueDistMax); cmd.AddValue("ueTrafficRef","Random layout: UEs at which an SBS offers the reference load",ueTrafficRef); cmd.AddValue("indoorShare","Share of O2I (indoor) UE links, 3GPP building penetration loss (0 = all outdoor)",indoorShare); cmd.AddValue("o2iLowLossShare","Share of indoor links with the low-loss building model",o2iLowLossShare); cmd.AddValue("attachSeconds","Attach time before the first step and traffic (s)",attachSeconds); cmd.AddValue("trafficRef","CP2 traffic reference lambda_max (packets per step)",refs.traffic); cmd.AddValue("rRefMbps","CP2 throughput reference R_ref (Mbps); also the full-load point of the SBS power model",refs.throughputMbps); cmd.AddValue("sinrMinDb","CP2 SINR normalisation lower bound (dB)",refs.sinrMinDb); cmd.AddValue("sinrMaxDb","CP2 SINR normalisation upper bound (dB)",refs.sinrMaxDb); cmd.Parse(argc,argv);
+ CommandLine cmd; cmd.AddValue("verifyGymSerialization","Compare gym containers against pipe values without TCP",verifyGymSerialization); cmd.AddValue("diagnosticUngatedSleep","Diagnostic-only legacy user-plane sleep behavior",diagnosticUngatedSleep); cmd.AddValue("mbsOffload","Experimental dual-interface MBS NR fallback",mbsOffload); cmd.AddValue("mbsCapacity","MBS admitted outstanding packet limit",mbsCapacity); cmd.AddValue("mbsPacketsPerStep","MBS application send budget per 1 ms",mbsPacketsPerStep); cmd.AddValue("openGymPort","Optional ns3-gym port (0 uses stdio)",openGymPort); cmd.AddValue("numSbs","SBS count",numSbs); cmd.AddValue("uesPerSbs","UEs per SBS",numUesPerSbs); cmd.AddValue("steps","control steps",steps); cmd.AddValue("seed","seed",seed); cmd.AddValue("load","offered load",load); cmd.AddValue("sbsLoads","Optional comma-separated load factor per SBS (overrides load*(0.7+0.1 i))",sbsLoads); cmd.AddValue("diagnosticsPrefix","Optional CSV diagnostic prefix (empty disables)",diagnosticsPrefix); cmd.AddValue("diagnosticMcs0","Diagnostic-only MCS-0 control; requires diagnosticsPrefix",diagnosticMcs0); cmd.AddValue("uesMin","Random layout: minimum UEs per SBS (0 = fixed layout)",uesMin); cmd.AddValue("uesMax","Random layout: maximum UEs per SBS",uesMax); cmd.AddValue("ueDistMin","Random layout: minimum UE-SBS distance (m)",ueDistMin); cmd.AddValue("ueDistMax","Random layout: maximum UE-SBS distance (m)",ueDistMax); cmd.AddValue("ueTrafficRef","Random layout: UEs at which an SBS offers the reference load",ueTrafficRef); cmd.AddValue("indoorShare","Share of O2I (indoor) UE links, 3GPP building penetration loss (0 = all outdoor)",indoorShare); cmd.AddValue("o2iLowLossShare","Share of indoor links with the low-loss building model",o2iLowLossShare); cmd.AddValue("attachSeconds","Attach time before the first step and traffic (s)",attachSeconds); cmd.AddValue("scheduler","NR MAC scheduler: tdma-rr, ofdma-rr or ofdma-pf",scheduler); cmd.AddValue("antennaSide","Antenna array rows = columns of every gNB and UE (ns-3 default 4)",antennaSide); cmd.AddValue("sbsRing","Five-SBS layout: pentagon radius around the MBS (m)",sbsRing); cmd.AddValue("sbsBandwidthMhz","SBS carrier bandwidth (MHz)",sbsBandwidthMhz); cmd.AddValue("trafficRef","CP2 traffic reference lambda_max (packets per step)",refs.traffic); cmd.AddValue("rRefMbps","CP2 throughput reference R_ref (Mbps); also the full-load point of the SBS power model",refs.throughputMbps); cmd.AddValue("sinrMinDb","CP2 SINR normalisation lower bound (dB)",refs.sinrMinDb); cmd.AddValue("sinrMaxDb","CP2 SINR normalisation upper bound (dB)",refs.sinrMaxDb); cmd.AddValue("qMax","CP2 SBS buffer limit Q_i^max (packets)",refs.qMax); cmd.Parse(argc,argv);
  NS_ABORT_MSG_IF(indoorShare<0||indoorShare>1||o2iLowLossShare<0||o2iLowLossShare>1,"indoorShare and o2iLowLossShare must be in [0, 1]");
  // The MBS also attaches every UE (offloading), so with > 40 UEs in total it exceeds the 40 SRS slots of the default
  // 40 ms SRS periodicity and RRC setup aborts ("could not find RNTI = 0"). 80 ms gives 80 slots per cell.
  if(uesMin>0) Config::SetDefault("ns3::LteEnbRrc::SrsPeriodicity",UintegerValue(80));
+ NS_ABORT_MSG_IF(antennaSide==0||antennaSide>8,"antennaSide must be 1..8");
+ if(antennaSide!=4) { Config::SetDefault("ns3::UniformPlanarArray::NumRows",UintegerValue(antennaSide)); Config::SetDefault("ns3::UniformPlanarArray::NumColumns",UintegerValue(antennaSide)); }
  if(indoorShare>0) {
      Config::SetDefault("ns3::ThreeGppChannelConditionModel::O2iThreshold",DoubleValue(indoorShare));
      Config::SetDefault("ns3::ThreeGppChannelConditionModel::O2iLowLossThreshold",DoubleValue(o2iLowLossShare));
@@ -93,10 +104,10 @@ int main(int argc,char** argv) {
     for (uint32_t i = 0; i < numSbs; ++i)
     {
         Vector p = sbsPositions[i];
-        if (numSbs == 5) // v10: regular pentagon, 100 m from the MBS (about 118 m between neighbouring SBSs)
+        if (numSbs == 5) // v10: regular pentagon, sbsRing m from the MBS (side = 1.176 sbsRing)
         {
             const double a = 3.14159265358979323846 * (0.5 + 2.0 * i / 5.0);
-            p = Vector(100.0 * std::cos(a), 100.0 * std::sin(a), 10.0);
+            p = Vector(sbsRing * std::cos(a), sbsRing * std::sin(a), 10.0);
         }
         sbsNodes.Get(i)->GetObject<MobilityModel>()->SetPosition(p);
     }
@@ -170,6 +181,13 @@ int main(int argc,char** argv) {
 
     nrHelper->SetBeamformingHelper(beamformingHelper);
     nrHelper->SetEpcHelper(epcHelper);
+    // TDMA RR (default, up to v9): one UE per slot. OFDMA RR (v10): resource blocks shared by several UEs per slot, so a
+    // cell with many lightly loaded UEs is not limited to about one packet per slot. The sleep gate (patch 0003) is in
+    // the common NrMacSchedulerNs3::DoScheduleDl and applies to both.
+    const TypeId schedulerType=TypeId::LookupByName(scheduler=="ofdma-rr"?"ns3::NrMacSchedulerOfdmaRR":
+                                                    scheduler=="ofdma-pf"?"ns3::NrMacSchedulerOfdmaPF":"ns3::NrMacSchedulerTdmaRR");
+    NS_ABORT_MSG_IF(scheduler!="tdma-rr"&&scheduler!="ofdma-rr"&&scheduler!="ofdma-pf","scheduler must be tdma-rr, ofdma-rr or ofdma-pf");
+    nrHelper->SetSchedulerTypeId(schedulerType);
     nrHelper->SetSchedulerAttribute("StartingMcsDl", UintegerValue(1));
     if(diagnosticMcs0)nrHelper->SetSchedulerAttribute("StartingMcsDl", UintegerValue(0));
 
@@ -184,7 +202,7 @@ int main(int argc,char** argv) {
     // Frequency, bandwidth and UMi scenario are selected values,
     // not untouched 5G-LENA defaults.
     const double centralFrequency = 3.5e9;
-    const double bandwidth = 20e6;
+    const double bandwidth = sbsBandwidthMhz * 1e6;
     const uint8_t numCcPerBand = 1;
 
     CcBwpCreator ccBwpCreator;
@@ -199,7 +217,7 @@ int main(int argc,char** argv) {
         ccBwpCreator.CreateOperationBandContiguousCc(bandConf);
 
     nrHelper->InitializeOperationBand(&band);
-    CcBwpCreator::SimpleOperationBandConf mbsConf(3.6e9, bandwidth, numCcPerBand, BandwidthPartInfo::UMi_StreetCanyon);
+    CcBwpCreator::SimpleOperationBandConf mbsConf(3.6e9, 20e6, numCcPerBand, BandwidthPartInfo::UMi_StreetCanyon);
     OperationBandInfo mbsBand = ccBwpCreator.CreateOperationBandContiguousCc(mbsConf);
     if(mbsOffload) nrHelper->InitializeOperationBand(&mbsBand);
     auto mbsBwps = CcBwpCreator::GetAllBwps({mbsBand});
@@ -208,7 +226,7 @@ int main(int argc,char** argv) {
         CcBwpCreator::GetAllBwps({band});
 
     std::cout << "NR operating band configured: "
-              << "3.5 GHz, 20 MHz." << std::endl;
+              << "3.5 GHz, " << sbsBandwidthMhz << " MHz." << std::endl;
 
     // ------------------------------------------------------------
     // 6. Install NR devices
@@ -231,7 +249,7 @@ int main(int argc,char** argv) {
     for(uint32_t i=0;i<gnbNetDev.GetN();i++) {
         auto scheduler=DynamicCast<NrMacSchedulerNs3>(nrHelper->GetScheduler(gnbNetDev.Get(i),0));
         NS_ABORT_MSG_IF(!scheduler||scheduler->GetStartMcsDl()!=(diagnosticMcs0?0:1)||scheduler->IsDlMcsFixed(),"Startup MCS or adaptive MCS verification failed");
-        NS_ABORT_MSG_IF(scheduler->GetInstanceTypeId()!=NrMacSchedulerTdmaRR::GetTypeId(),"Unexpected scheduler algorithm");
+        NS_ABORT_MSG_IF(scheduler->GetInstanceTypeId()!=schedulerType,"Unexpected scheduler algorithm");
         if(schedulerSettings)schedulerSettings<<i<<','<<int(i)-1<<','<<scheduler->GetInstanceTypeId().GetName()<<','<<unsigned(scheduler->GetStartMcsDl())<<','<<scheduler->IsDlMcsFixed()<<','<<scheduler->GetDlAmc()->CalculateTbSize(scheduler->GetStartMcsDl(),53)<<'\n';
     }
     NetDeviceContainer ueNetDev =

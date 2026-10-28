@@ -84,6 +84,8 @@ def main():
     ap.add_argument('--r-ref-mbps',type=float,default=75,help='CP2 throughput reference R_ref in Mbps, also the full-load point of the SBS power model (v9 layout: 75)')
     ap.add_argument('--sinr-min-db',type=float,default=40,help='CP2 SINR normalisation lower bound, dB (v9 layout: 40)')
     ap.add_argument('--sinr-max-db',type=float,default=80,help='CP2 SINR normalisation upper bound, dB (v9 layout: 80)')
+    ap.add_argument('--scheduler',default='tdma-rr',choices=['tdma-rr','ofdma-rr','ofdma-pf'],help='NR MAC scheduler (v9: tdma-rr)')
+    ap.add_argument('--sbs-bandwidth-mhz',type=float,default=20,help='SBS carrier bandwidth in MHz (v9-v11: 20; v12: 100)')
     ap.add_argument('--steps',type=int,default=1000)
     ap.add_argument('--episodes',type=int,default=1)
     ap.add_argument('--seed',type=int,default=13)
@@ -135,9 +137,9 @@ def main():
     # Linear epsilon decay (CP2 Algorithm 1), counted from the end of the ACTIVE warm-up.
     epsilon=lambda: max(.05,1-.95*min(max(0,global_step-warmup_steps),args.epsilon_horizon)/args.epsilon_horizon)
     initial=[torch.cat([p.detach().flatten() for p in a.online_network.parameters()]).clone() for a in agents]
-    cfg=vars(args).copy(); cfg['output']=str(out); cfg.update(traffic_reference_packets=args.traffic_ref,ema_alpha=.3,throughput_reference_mbps=args.r_ref_mbps,max_delay_s=.05,queue_capacity_packets=100,interval_s=.001,transition_power_w=11.7,sinr_normalization=f'CP2: mean linear SINR over SBS UEs -> dB -> clip((dB-gamma_min)/(gamma_max-gamma_min)); gamma_min={args.sinr_min_db:g}, gamma_max={args.sinr_max_db:g} dB measured (CP2 gives none)',sinr_min_db=args.sinr_min_db,sinr_max_db=args.sinr_max_db,mbs_free_capacity='CP2: max(0,C_max-C_used)/C_max per interval; 0 without MBS offload',state_layout='traffic,buffer,sinr,one-hot ACTIVE/SM1/SM2/SM3,dwell,transition,mbs_free',reward_terms='CP2 Table 5: E=(P_active-P)/P_active with P_active=22.7W; R=min(1,Mbps/R_ref); L=drops/max(1,served+drops); D=min(1,mean delay/D_max); C=1 if a transition is initiated',input_dim=ddqn.STATE_DIM,output_dim=4,learning_rate=args.lr,batch_size=args.batch_size,replay_capacity=args.replay_capacity,target_sync=args.target_sync,transport='ns3-gym' if args.transport=='gym' else 'live ns-3 stdio',torch_version=str(torch.__version__))
+    cfg=vars(args).copy(); cfg['output']=str(out); cfg.update(traffic_reference_packets=args.traffic_ref,ema_alpha=.3,throughput_reference_mbps=args.r_ref_mbps,max_delay_s=.05,queue_capacity_packets=100,interval_s=.001,transition_power_w=11.7,sinr_normalization=f'CP2: mean linear SINR over SBS UEs -> dB -> clip((dB-gamma_min)/(gamma_max-gamma_min)); gamma_min={args.sinr_min_db:g}, gamma_max={args.sinr_max_db:g} dB measured (CP2 gives none)',sinr_min_db=args.sinr_min_db,sinr_max_db=args.sinr_max_db,mbs_free_capacity='CP2: max(0,C_max-C_used)/C_max per interval; 0 without MBS offload',state_layout='traffic,buffer,sinr,one-hot ACTIVE/SM1/SM2/SM3,dwell,transition,mbs_free',reward_terms='CP2 Table 5: E=(P_active-P)/P_active with P_active=22.7W; R=min(1,Mbps/R_ref); L=drops/max(1,served+drops); D=min(1,mean delay/D_max); C=1 if a transition is initiated',input_dim=ddqn.STATE_DIM,output_dim=4,learning_rate=args.lr,batch_size=args.batch_size,replay_capacity=args.replay_capacity,target_sync=args.target_sync,transport='ns3-gym' if args.transport=='gym' else 'live ns-3 stdio',torch_version=str(torch.__version__),scheduler=args.scheduler)
     (out/'config.json').write_text(json.dumps(cfg,indent=2))
-    fields=['episode','step','global_step','agent','action','reward','energy','throughput','loss_component','delay','switching','epsilon','loss','replay_size','optimizer_updates','sinr_db','sinr_samples','delivered_packets','arrivals','drops','waiting','power_w','queue_start','delivered_delay_sum_s','waiting_age_sum_s','transition_s','sbs_buffer','switch_initiated']
+    fields=['episode','step','global_step','agent','action','reward','energy','throughput','loss_component','delay','switching','epsilon','loss','replay_size','optimizer_updates','sinr_db','sinr_samples','delivered_packets','arrivals','drops','waiting','power_w','queue_start','delivered_delay_sum_s','waiting_age_sum_s','transition_s','sbs_buffer','switch_initiated','overflow','expiry']
     stepfile=(out/'steps.csv').open('w'); writer=csv.DictWriter(stepfile,fieldnames=fields,extrasaction='ignore'); writer.writeheader()
     aggfile=(out/'fedavg.jsonl').open('w')
     transitions=(out/'transitions.jsonl').open('w')
@@ -160,6 +162,8 @@ def main():
         if args.ues_min: command += [f'--uesMin={args.ues_min}',f'--uesMax={args.ues_max}',f'--ueDistMin={args.ue_dist_min}',f'--ueDistMax={args.ue_dist_max}',f'--ueTrafficRef={args.ue_traffic_ref}']
         if args.indoor_share: command += [f'--indoorShare={args.indoor_share}',f'--o2iLowLossShare={args.o2i_low_loss_share}']
         command += [f'--{k}={v}' for k, v, d in [('trafficRef',args.traffic_ref,15),('rRefMbps',args.r_ref_mbps,75),('sinrMinDb',args.sinr_min_db,40),('sinrMaxDb',args.sinr_max_db,80)] if v != d]
+        if args.scheduler != 'tdma-rr': command.append(f'--scheduler={args.scheduler}')
+        if args.sbs_bandwidth_mhz != 20: command.append(f'--sbsBandwidthMhz={args.sbs_bandwidth_mhz:g}')
         if args.ues_min: command.append('--attachSeconds=1.0')
         if args.backend=='nr' and args.mbs_offload: command.append('--mbsOffload=1')
         if args.transport=='gym': command.append(f'--openGymPort={args.port}')

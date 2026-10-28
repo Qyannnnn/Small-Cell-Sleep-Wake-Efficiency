@@ -6,6 +6,13 @@ v10 : 1 MBS + 5 SBS (pentagon, 100 m from the MBS), U{5..10} UEs per SBS at U(10
       load * count_i / 60), UEs attach for 1 s before the first step. CP2 normalisation references calibrated from
       always-ACTIVE measurements of this layout (2026-10-26): lambda_max 2 packets per step, R_ref 32 Mbps,
       SINR scale 20-70 dB.
+v12 : the v10 layout with a 100 MHz SBS carrier (3GPP n78; 20 MHz before). At 20 MHz neighbour-SBS interference
+      capped a 5-10 UE cell at about 23 Mbps, so v10 traffic had to be light (under 1 packet/ms per SBS) and a sleeping
+      SBS never filled its buffer: its packets expired after wake-up and agents learned to stay asleep. At 100 MHz
+      SBS i offers load * count_i / 10 (mean 4.9 packets/ms at load 1, as in v9), always-ACTIVE loses 1.55% at load 1
+      and an always-asleep SBS overflows at once (results/calibration-v12-100mhz_20261028-2145). References:
+      lambda_max 12 packets per step (p99 at load 1), R_ref 85 Mbps (saturated throughput, results/capacity-v10_20261028-2120),
+      SINR scale 40-80 dB (SBS SINR p5 44, p95 73).
 """
 COMMON_V9 = ['--backend', 'nr', '--agents', '7', '--sbs', '7', '--ues-per-sbs', '2', '--steps', '128', '--mbs-offload']
 ENVS = {
@@ -15,6 +22,11 @@ ENVS = {
         '--ues-min', '5', '--ues-max', '10', '--ue-dist-min', '10', '--ue-dist-max', '70', '--ue-traffic-ref', '60',
         '--indoor-share', '0.8', '--o2i-low-loss-share', '0.8',
         '--traffic-ref', '2', '--r-ref-mbps', '32', '--sinr-min-db', '20', '--sinr-max-db', '70']),
+    'v12': dict(sbs=5, random_ues=True, args=[
+        '--backend', 'nr', '--agents', '5', '--sbs', '5', '--ues-per-sbs', '2', '--steps', '128', '--mbs-offload',
+        '--ues-min', '5', '--ues-max', '10', '--ue-dist-min', '10', '--ue-dist-max', '70', '--ue-traffic-ref', '10',
+        '--indoor-share', '0.8', '--o2i-low-loss-share', '0.8', '--sbs-bandwidth-mhz', '100',
+        '--traffic-ref', '12', '--r-ref-mbps', '85', '--sinr-min-db', '40', '--sinr-max-db', '80']),
 }
 
 
