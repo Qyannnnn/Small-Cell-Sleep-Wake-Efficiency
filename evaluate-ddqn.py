@@ -78,6 +78,9 @@ def main():
     ap.add_argument('--sinr-max-db',type=float,default=80,help='CP2 SINR normalisation upper bound, dB (v9 layout: 80)')
     ap.add_argument('--scheduler',default='tdma-rr',choices=['tdma-rr','ofdma-rr','ofdma-pf'],help='NR MAC scheduler (v9: tdma-rr)')
     ap.add_argument('--sbs-bandwidth-mhz',type=float,default=20,help='SBS carrier bandwidth in MHz (v9-v11: 20; v12: 100)')
+    ap.add_argument('--ue-dist-random',action='store_true',help='v14: v9 layout with each UE at U(--ue-dist-min, --ue-dist-max) m')
+    ap.add_argument('--ue-nearest-home',action='store_true',help='Random distances: keep each UE nearer to its own SBS')
+    ap.add_argument('--traffic-scale',type=float,default=1,help='Multiplier of every SBS offered traffic (v9: 1; v14: 0.5)')
     ap.add_argument('--mbs-tx-power-dbm',type=float,default=23,help='MBS transmit power in dBm (up to v12: 23; v13: 43)')
     ap.add_argument('--steps',type=int,default=1000)
     ap.add_argument('--episodes',type=int,default=1)
@@ -151,6 +154,9 @@ def main():
             binary=matches[0]
         command=[str(binary),f'--numSbs={args.sbs}',f'--uesPerSbs={args.ues_per_sbs}',f'--steps={args.steps}',f'--seed={args.seed+ep}',f'--load={episode_load}']
         if args.ues_min: command += [f'--uesMin={args.ues_min}',f'--uesMax={args.ues_max}',f'--ueDistMin={args.ue_dist_min}',f'--ueDistMax={args.ue_dist_max}',f'--ueTrafficRef={args.ue_traffic_ref}']
+        if args.ue_dist_random: command += ['--ueDistRandom=1',f'--ueDistMin={args.ue_dist_min}',f'--ueDistMax={args.ue_dist_max}']
+        if args.ue_nearest_home: command.append('--ueNearestHome=1')
+        if args.traffic_scale != 1: command.append(f'--trafficScale={args.traffic_scale:g}')
         if args.indoor_share: command += [f'--indoorShare={args.indoor_share}',f'--o2iLowLossShare={args.o2i_low_loss_share}']
         command += [f'--{k}={v}' for k, v, d in [('trafficRef',args.traffic_ref,15),('rRefMbps',args.r_ref_mbps,75),('sinrMinDb',args.sinr_min_db,40),('sinrMaxDb',args.sinr_max_db,80)] if v != d]
         if args.scheduler != 'tdma-rr': command.append(f'--scheduler={args.scheduler}')

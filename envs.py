@@ -18,6 +18,12 @@ v13 : v12 with the MBS at 43 dBm (23 dBm, the SBS power, before) and 23% less tr
       reach indoor UEs of sleeping SBSs. At 43 dBm an all-asleep network loses 0-0.9% at load 0.1
       (results/mbs-power-v12_20261101-2100). Always ACTIVE at load 1 loses 0.9-2.7% on four layouts and 6.4% on the
       validation layout (cell-edge UEs; results/calibration-v13-traffic_20261101-2105). lambda_max 9 (p99 at load 1).
+v14 : v9 (7 SBS x 2 UEs, all outdoor, 20 MHz, MBS 23 dBm) with only the UE-SBS distance changed: each UE at U(10, 50) m
+      and a uniform angle (50 m = half the 100 m SBS spacing, so every UE stays in its own cell; at up to 70 m some UEs
+      were nearer another SBS and lost all packets, results/calibration-v14-distance_20261101-2200 and
+      calibration-v14-distance-b_20261101-2215). Farther UEs cut an SBS's capacity (saturated 53 Mbps vs 75), so the
+      v9 traffic is halved (always ACTIVE loses 1.7% at load 1, 0% at 0.7; results/calibration-v14-traffic_20261101-2225).
+      References from the same runs: lambda_max 8 (p99 at load 1), R_ref 53 Mbps (saturated), SINR scale 20-70 dB.
 """
 COMMON_V9 = ['--backend', 'nr', '--agents', '7', '--sbs', '7', '--ues-per-sbs', '2', '--steps', '128', '--mbs-offload']
 ENVS = {
@@ -37,6 +43,9 @@ ENVS = {
         '--ues-min', '5', '--ues-max', '10', '--ue-dist-min', '10', '--ue-dist-max', '70', '--ue-traffic-ref', '13',
         '--indoor-share', '0.8', '--o2i-low-loss-share', '0.8', '--sbs-bandwidth-mhz', '100', '--mbs-tx-power-dbm', '43',
         '--traffic-ref', '9', '--r-ref-mbps', '85', '--sinr-min-db', '40', '--sinr-max-db', '80']),
+    'v14': dict(sbs=7, random_ues=False, args=COMMON_V9 + [
+        '--ue-dist-random', '--ue-dist-min', '10', '--ue-dist-max', '50', '--traffic-scale', '0.5',
+        '--traffic-ref', '8', '--r-ref-mbps', '53', '--sinr-min-db', '20', '--sinr-max-db', '70']),
 }
 
 
