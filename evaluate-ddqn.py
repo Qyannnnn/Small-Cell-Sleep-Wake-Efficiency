@@ -78,6 +78,7 @@ def main():
     ap.add_argument('--sinr-max-db',type=float,default=80,help='CP2 SINR normalisation upper bound, dB (v9 layout: 80)')
     ap.add_argument('--scheduler',default='tdma-rr',choices=['tdma-rr','ofdma-rr','ofdma-pf'],help='NR MAC scheduler (v9: tdma-rr)')
     ap.add_argument('--sbs-bandwidth-mhz',type=float,default=20,help='SBS carrier bandwidth in MHz (v9-v11: 20; v12: 100)')
+    ap.add_argument('--mbs-tx-power-dbm',type=float,default=23,help='MBS transmit power in dBm (up to v12: 23; v13: 43)')
     ap.add_argument('--steps',type=int,default=1000)
     ap.add_argument('--episodes',type=int,default=1)
     ap.add_argument('--seed',type=int,default=13)
@@ -154,6 +155,7 @@ def main():
         command += [f'--{k}={v}' for k, v, d in [('trafficRef',args.traffic_ref,15),('rRefMbps',args.r_ref_mbps,75),('sinrMinDb',args.sinr_min_db,40),('sinrMaxDb',args.sinr_max_db,80)] if v != d]
         if args.scheduler != 'tdma-rr': command.append(f'--scheduler={args.scheduler}')
         if args.sbs_bandwidth_mhz != 20: command.append(f'--sbsBandwidthMhz={args.sbs_bandwidth_mhz:g}')
+        if args.mbs_tx_power_dbm != 23: command.append(f'--mbsTxPowerDbm={args.mbs_tx_power_dbm:g}')
         if args.ues_min: command.append('--attachSeconds=1.0')
         if row: command.append('--sbsLoads='+','.join(row[f'sbs{i}'] for i in range(args.sbs)))
         if args.backend=='nr' and args.mbs_offload: command.append('--mbsOffload=1')

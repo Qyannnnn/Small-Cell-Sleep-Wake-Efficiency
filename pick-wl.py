@@ -2,7 +2,8 @@
 gives every agent its earlier grid settings with that w_L (input of run-final-experiment.py --grid-dir).
 
 Rule (fixed before the sweep was run): the smallest w_L at which the proposed agent (DDQN) is feasible under the grid
-rule (drop <= 2% at every validation load in every seed, load 1.5 within 2 points of always ACTIVE); if no w_L is
+rule (drop <= 2% at every validation load in every seed, or from v13 at most 2 points above always ACTIVE; load 1.5
+within 2 points of always ACTIVE); if no w_L is
 feasible, the w_L with the smallest worst-case violation (ties: the smaller w_L).
 
 Usage: python3 pick-wl.py --sweep results/grid-v10wl-..._<t> --settings results/grid-v9-wl3_<t>/best.json --output results/grid-v10-wl_<t>
@@ -40,7 +41,8 @@ for f in ('ranking.csv', 'ranking.txt', 'grid_search.png'):
         shutil.copy2(args.sweep / f, args.output / f'sweep_{f}')
 lines = [f'w_L sweep {args.sweep.name}, agent {args.agent}:']
 lines += [f"  w_L {r['wl']:g}: feasible {r['feasible']}, worst-case violation {float(r['violation']):.4f}, power {float(r['power_w']):.2f} W, "
-          f"mean drop {100 * float(r['drop']):.2f}%, worst drop {100 * float(r['worst_drop']):.2f}%" for r in sorted(rows, key=lambda r: r['wl'])]
+          f"mean drop {100 * float(r['drop']):.2f}%, worst drop {100 * float(r['worst_drop']):.2f}%"
+          + (f", worst excess over always ACTIVE {100 * float(r['worst_excess']):.2f} points" if r.get('worst_excess') else '') for r in sorted(rows, key=lambda r: r['wl'])]
 lines += [f"picked w_L = {W:g} ({'smallest feasible' if feasible else 'no w_L feasible: smallest worst-case violation'}); every agent keeps "
           f"its settings from {args.settings.parent.name} with this w_L"]
 (args.output / 'pick.txt').write_text('\n'.join(lines) + '\n')

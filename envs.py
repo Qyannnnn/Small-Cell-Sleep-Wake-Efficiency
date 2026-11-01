@@ -13,6 +13,11 @@ v12 : the v10 layout with a 100 MHz SBS carrier (3GPP n78; 20 MHz before). At 20
       and an always-asleep SBS overflows at once (results/calibration-v12-100mhz_20261028-2145). References:
       lambda_max 12 packets per step (p99 at load 1), R_ref 85 Mbps (saturated throughput, results/capacity-v10_20261028-2120),
       SINR scale 40-80 dB (SBS SINR p5 44, p95 73).
+v13 : v12 with the MBS at 43 dBm (23 dBm, the SBS power, before) and 23% less traffic per UE (SBS i offers
+      load * count_i / 13). In the v12 w_L sweep the agents slept at low load and lost 14.5%: the 23 dBm MBS could not
+      reach indoor UEs of sleeping SBSs. At 43 dBm an all-asleep network loses 0-0.9% at load 0.1
+      (results/mbs-power-v12_20261101-2100). Always ACTIVE at load 1 loses 0.9-2.7% on four layouts and 6.4% on the
+      validation layout (cell-edge UEs; results/calibration-v13-traffic_20261101-2105). lambda_max 9 (p99 at load 1).
 """
 COMMON_V9 = ['--backend', 'nr', '--agents', '7', '--sbs', '7', '--ues-per-sbs', '2', '--steps', '128', '--mbs-offload']
 ENVS = {
@@ -27,6 +32,11 @@ ENVS = {
         '--ues-min', '5', '--ues-max', '10', '--ue-dist-min', '10', '--ue-dist-max', '70', '--ue-traffic-ref', '10',
         '--indoor-share', '0.8', '--o2i-low-loss-share', '0.8', '--sbs-bandwidth-mhz', '100',
         '--traffic-ref', '12', '--r-ref-mbps', '85', '--sinr-min-db', '40', '--sinr-max-db', '80']),
+    'v13': dict(sbs=5, random_ues=True, args=[
+        '--backend', 'nr', '--agents', '5', '--sbs', '5', '--ues-per-sbs', '2', '--steps', '128', '--mbs-offload',
+        '--ues-min', '5', '--ues-max', '10', '--ue-dist-min', '10', '--ue-dist-max', '70', '--ue-traffic-ref', '13',
+        '--indoor-share', '0.8', '--o2i-low-loss-share', '0.8', '--sbs-bandwidth-mhz', '100', '--mbs-tx-power-dbm', '43',
+        '--traffic-ref', '9', '--r-ref-mbps', '85', '--sinr-min-db', '40', '--sinr-max-db', '80']),
 }
 
 

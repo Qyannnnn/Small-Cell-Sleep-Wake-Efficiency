@@ -75,6 +75,15 @@ PRESETS = {
                'ppo': {'gamma': '0.99', 'lr': '0.001', 'rollout': '512', 'entropy': '0.001'}},
         seeds=['13', '10013'], val_loads=['0.1', '0.3', '0.7', '1', '1.5'], select=['0.1', '0.3', '0.7', '1'], robust='1.5',
         tau=0.02, robust_margin=0.02, rule='every-seed-every-load'),
+    # v13wl: the w_L sweep for the v13 network (--env v13: MBS 43 dBm, 23% less traffic per UE than v12). On the validation
+    # layout even always ACTIVE loses 5-10% at load 1 (cell-edge UEs at 60-70 m), so an absolute 2% limit cannot be met;
+    # feasible = drop at most 2 points above always ACTIVE at every selection load in every seed (loss caused by sleeping).
+    'v13wl': dict(
+        grids={'ddqn': {'w_loss': ['3', '6', '10', '20']}, 'ppo': {'w_loss': ['3', '6', '10', '20']}},
+        fixed={'ddqn': {'gamma': '0.99', 'lr': '0.0005', 'epsilon_horizon': '20000', 'target_sync': '200'},
+               'ppo': {'gamma': '0.99', 'lr': '0.001', 'rollout': '512', 'entropy': '0.001'}},
+        seeds=['13', '10013'], val_loads=['0.1', '0.3', '0.7', '1', '1.5'], select=['0.1', '0.3', '0.7', '1'], robust='1.5',
+        tau=0.02, robust_margin=0.02, rule='excess-every-seed-every-load'),
     # v12wl: the same w_L sweep for the v12 network (run with --env v12: 100 MHz SBS carrier, v9-like traffic per SBS).
     'v12wl': dict(
         grids={'ddqn': {'w_loss': ['3', '6', '10', '20']}, 'ppo': {'w_loss': ['3', '6', '10', '20']}},
@@ -260,16 +269,21 @@ def rank():
             if any(v is None for ms in per_seed.values() for v in ms.values()):
                 continue
             sel_drops = [ms[l]['drop'] for ms in per_seed.values() for l in SELECT]
+            sel_excess = [ms[l]['drop'] - base[l]['drop'] for ms in per_seed.values() for l in SELECT]
             robust_excess = max(ms[ROBUST]['drop'] - base[ROBUST]['drop'] for ms in per_seed.values())
             if P['rule'] == 'mean':
                 meets = st.mean(sel_drops) <= TAU
+            elif P['rule'] == 'excess-every-seed-every-load':
+                meets = max(sel_excess) <= TAU
             else:
                 meets = max(sel_drops) <= TAU
             robust = robust_excess <= MARGIN
             power = st.mean(ms[l]['power'] for ms in per_seed.values() for l in SELECT)
             row = dict(algo=algo, name=name, params=params, feasible=meets and robust, meets_drop=meets, robust=robust,
-                       power_w=power, drop=st.mean(sel_drops), worst_drop=max(sel_drops), robust_excess=robust_excess,
-                       violation=max(0.0, max(sel_drops) - TAU) + max(0.0, robust_excess - MARGIN),
+                       power_w=power, drop=st.mean(sel_drops), worst_drop=max(sel_drops), worst_excess=max(sel_excess),
+                       robust_excess=robust_excess,
+                       violation=max(0.0, (max(sel_excess) if P['rule'] == 'excess-every-seed-every-load' else max(sel_drops)) - TAU)
+                       + max(0.0, robust_excess - MARGIN),
                        reward=st.mean(ms[l]['reward'] for ms in per_seed.values() for l in SELECT),
                        train_reward_last50=st.mean(train_tail(run_dir(algo, name, s)) for s in SEEDS))
             for l in VAL_LOADS:
@@ -300,9 +314,11 @@ def rank():
         with open(OUT / 'ranking.csv', 'w', newline='') as f:
             w = csv.DictWriter(f, fieldnames=list(flat[0])); w.writeheader(); w.writerows(flat)
     every = 'every seed and every load' if P['rule'] != 'mean' else 'on average'
-    lines = ([f'Restricted to {ONLY} for every agent.'] if ONLY else []) + [f'Preset {args.preset}: seeds {SEEDS}; feasible = drop <= {TAU:.0%} {every} of {SELECT}, and load-{ROBUST} drop',
+    limit = f'drop <= always ACTIVE + {TAU * 100:.0f} points' if P['rule'] == 'excess-every-seed-every-load' else f'drop <= {TAU:.0%}'
+    lines = ([f'Restricted to {ONLY} for every agent.'] if ONLY else []) + [f'Preset {args.preset}: seeds {SEEDS}; feasible = {limit} {every} of {SELECT}, and load-{ROBUST} drop',
              f'<= always ACTIVE + {MARGIN * 100:.0f} points in every seed; best = lowest mean SBS power among feasible.', '',
-             f"ALWAYS ACTIVE: power {st.mean(base[l]['power'] for l in SELECT):.2f} W, drop {100 * st.mean(base[l]['drop'] for l in SELECT):.1f}%, "
+             f"ALWAYS ACTIVE: power {st.mean(base[l]['power'] for l in SELECT):.2f} W, drop {100 * st.mean(base[l]['drop'] for l in SELECT):.1f}% "
+             f"(" + ', '.join(f"{l}: {100 * base[l]['drop']:.1f}%" for l in SELECT) + "), "
              f"load-{ROBUST} drop {100 * base[ROBUST]['drop']:.1f}%"]
     for algo in args.algos:
         mine = [r for r in rows if r['algo'] == algo]
