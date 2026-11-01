@@ -24,6 +24,10 @@ v14 : v9 (7 SBS x 2 UEs, all outdoor, 20 MHz, MBS 23 dBm) with only the UE-SBS d
       calibration-v14-distance-b_20261101-2215). Farther UEs cut an SBS's capacity (saturated 53 Mbps vs 75), so the
       v9 traffic is halved (always ACTIVE loses 1.7% at load 1, 0% at 0.7; results/calibration-v14-traffic_20261101-2225).
       References from the same runs: lambda_max 8 (p99 at load 1), R_ref 53 Mbps (saturated), SINR scale 20-70 dB.
+v15 : 1 MBS + 5 SBS (pentagon, 100 m from the MBS), U{5..10} UEs per SBS at U(10, 50) m and a uniform angle, all outdoor,
+      20 MHz, MBS 23 dBm (as v9); traffic grows with the UEs (SBS i offers load * count_i / 20). Always ACTIVE loses 0.5%
+      at load 1 and 4.5% at 1.5; references lambda_max 7 (p99 at load 1), R_ref 38 Mbps (saturated), SINR scale 40-80 dB
+      (SBS SINR p5 46, p95 68) (results/calibration-v15-5sbs-50m_20261101-2300).
 """
 COMMON_V9 = ['--backend', 'nr', '--agents', '7', '--sbs', '7', '--ues-per-sbs', '2', '--steps', '128', '--mbs-offload']
 ENVS = {
@@ -46,6 +50,10 @@ ENVS = {
     'v14': dict(sbs=7, random_ues=False, args=COMMON_V9 + [
         '--ue-dist-random', '--ue-dist-min', '10', '--ue-dist-max', '50', '--traffic-scale', '0.5',
         '--traffic-ref', '8', '--r-ref-mbps', '53', '--sinr-min-db', '20', '--sinr-max-db', '70']),
+    'v15': dict(sbs=5, random_ues=True, args=[
+        '--backend', 'nr', '--agents', '5', '--sbs', '5', '--ues-per-sbs', '2', '--steps', '128', '--mbs-offload',
+        '--ues-min', '5', '--ues-max', '10', '--ue-dist-min', '10', '--ue-dist-max', '50', '--ue-traffic-ref', '20',
+        '--traffic-ref', '7', '--r-ref-mbps', '38']),
 }
 
 
