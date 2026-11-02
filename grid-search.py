@@ -91,6 +91,20 @@ PRESETS = {
                'ppo': {'gamma': '0.99', 'lr': '0.001', 'rollout': '512', 'entropy': '0.001'}},
         seeds=['13', '10013'], val_loads=['0.1', '0.3', '0.7', '1', '1.5'], select=['0.1', '0.3', '0.7', '1'], robust='1.5',
         tau=0.02, robust_margin=0.02, rule='every-seed-every-load'),
+    # v16: small fair grid for the v16 network (--env v16, --episodes 400, Wednesday deadline): 2 x 2 settings per agent
+    # around the v9 winner (included), CP2 weights fixed (w_L 3), 2 seeds. v15 (v9 settings, 5-10 UEs per SBS) lost 6-12%
+    # at loads 0.5-1, so the grid tries longer exploration / slower target sync (DDQN), more entropy / lower lr (PPO), lower
+    # alpha / longer exploration (Q). Exploration ends by 40000 steps, inside the 400 x 128 = 51200-step budget.
+    # Always ACTIVE itself loses ~2% at load 1 here, so feasible = at most 2 points above always ACTIVE (as v13wl).
+    'v16': dict(
+        grids={'ddqn': {'epsilon_horizon': ['20000', '40000'], 'target_sync': ['200', '1000']},
+               'ppo': {'lr': ['0.001', '0.0003'], 'entropy': ['0.001', '0.01']},
+               'qlearning': {'alpha': ['0.3', '0.1'], 'epsilon_horizon': ['20000', '40000']}},
+        fixed={'ddqn': {'gamma': '0.99', 'lr': '0.0005', 'w_loss': '3'},
+               'ppo': {'gamma': '0.99', 'rollout': '512', 'w_loss': '3'},
+               'qlearning': {'gamma': '0.99', 'w_loss': '3'}},
+        seeds=['13', '10013'], val_loads=['0.1', '0.3', '0.7', '1', '1.5'], select=['0.1', '0.3', '0.7', '1'], robust='1.5',
+        tau=0.02, robust_margin=0.02, rule='excess-every-seed-every-load'),
 }
 # Grid name -> trainer option ('w_loss' becomes the third reward weight).
 FLAG = {'lr': '--lr', 'alpha': '--lr', 'gamma': '--gamma', 'epsilon_horizon': '--epsilon-horizon', 'target_sync': '--target-sync',
