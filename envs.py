@@ -33,6 +33,11 @@ v16 : v15 with UEs at U(10, 100) m, each UE redrawn until its own SBS is the nea
       is halved (SBS i offers load * count_i / 40): always ACTIVE loses 1.9% at load 1 (worst layout 4.2%) and 3.3% at 1.5;
       references lambda_max 5 (p99 at load 1), R_ref 26 Mbps (saturated), SINR scale 30-70 dB (SBS SINR p5 39, p95 66;
       UE SINR p10 26 dB) (results/calibration-v16-5sbs-100m_20261102-1339).
+v17 : v16 with the MBS send budget scaled to the traffic (2 packets per 1 ms step instead of 10, queue 20 instead of
+      100). In v16 the MBS could carry all the traffic (~6 packets/step at load 1), so every DDQN/PPO grid setting slept
+      almost always (13.7% drop at load 1). v9's MBS carried ~24% of its load-1 traffic; with budget 2 all-asleep loses
+      0% at load 0.3, 23% at 0.7 and 41% at 1.0, while always ACTIVE is unchanged (1.9% at load 1)
+      (results/calibration-v17-mbs_20261102-2156).
 """
 COMMON_V9 = ['--backend', 'nr', '--agents', '7', '--sbs', '7', '--ues-per-sbs', '2', '--steps', '128', '--mbs-offload']
 ENVS = {
@@ -63,6 +68,11 @@ ENVS = {
         '--backend', 'nr', '--agents', '5', '--sbs', '5', '--ues-per-sbs', '2', '--steps', '128', '--mbs-offload',
         '--ues-min', '5', '--ues-max', '10', '--ue-dist-min', '10', '--ue-dist-max', '100', '--ue-nearest-home',
         '--ue-traffic-ref', '40', '--traffic-ref', '5', '--r-ref-mbps', '26', '--sinr-min-db', '30', '--sinr-max-db', '70']),
+    'v17': dict(sbs=5, random_ues=True, args=[
+        '--backend', 'nr', '--agents', '5', '--sbs', '5', '--ues-per-sbs', '2', '--steps', '128', '--mbs-offload',
+        '--ues-min', '5', '--ues-max', '10', '--ue-dist-min', '10', '--ue-dist-max', '100', '--ue-nearest-home',
+        '--ue-traffic-ref', '40', '--traffic-ref', '5', '--r-ref-mbps', '26', '--sinr-min-db', '30', '--sinr-max-db', '70',
+        '--mbs-packets-per-step', '2', '--mbs-capacity', '20']),
 }
 
 
