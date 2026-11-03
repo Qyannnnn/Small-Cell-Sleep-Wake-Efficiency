@@ -115,6 +115,7 @@ def main():
     ap.add_argument('--gamma',type=float,default=ddqn.GAMMA)
     ap.add_argument('--batch-size',type=int,default=ddqn.BATCH_SIZE)
     ap.add_argument('--target-sync',type=int,default=ddqn.TARGET_UPDATE_INTERVAL)
+    ap.add_argument('--n-step',type=int,default=1,help='DDQN n-step returns (1 = plain one-step DDQN, up to v17); the CP2 reward is unchanged')
     ap.add_argument('--replay-capacity',type=int,default=ddqn.REPLAY_CAPACITY)
     ap.add_argument('--hidden',type=int,nargs=2,default=[64,64])
     args=ap.parse_args()
@@ -137,7 +138,7 @@ def main():
         if args.algo=='qlearning':
             return rl.QLearningAgent(learning_rate=args.lr,gamma=args.gamma,explore_active_prob=args.explore_active_prob)
         return ddqn.DDQNAgent(learning_rate=args.lr,gamma=args.gamma,batch_size=args.batch_size,replay_capacity=args.replay_capacity,
-                              target_update_interval=args.target_sync,hidden=tuple(args.hidden),explore_active_prob=args.explore_active_prob)
+                              target_update_interval=args.target_sync,hidden=tuple(args.hidden),explore_active_prob=args.explore_active_prob,n_step=args.n_step)
     agents=[make_agent() for _ in range(args.agents)]
     warmup_steps=args.warmup_active_episodes*args.steps
     # Linear epsilon decay (CP2 Algorithm 1), counted from the end of the ACTIVE warm-up.

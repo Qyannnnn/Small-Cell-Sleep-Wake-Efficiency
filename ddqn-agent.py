@@ -104,9 +104,17 @@ class DDQNAgent:
         epsilon_decay=EPSILON_DECAY,
         target_update_interval=TARGET_UPDATE_INTERVAL,
         explore_active_prob=0.0,
-        hidden=(64, 64)
+        hidden=(64, 64),
+        n_step=1
     ):
         self.state_dim = state_dim
+        # n-step returns: each stored transition carries the discounted sum of
+        # the next n real rewards and bootstraps from the state n steps later,
+        # so a delayed penalty (packets expiring ~50 steps after a sleep
+        # decision) reaches that decision in fewer updates. 1 = plain DDQN.
+        # The reward itself is unchanged.
+        self.n_step = int(n_step)
+        self.nstep_queue = deque()
         # Probability that an exploratory action is ACTIVE (when feasible)
         # instead of a uniform feasible action. 0 gives plain epsilon-greedy.
         self.explore_active_prob = explore_active_prob
@@ -177,15 +185,49 @@ class DDQNAgent:
 
     def store_transition(self, state, action, reward, next_state, done,
                          action_mask, next_action_mask):
+        if self.n_step == 1:
+            self.replay_buffer.store(
+                state,
+                action,
+                reward,
+                next_state,
+                done,
+                action_mask,
+                next_action_mask
+            )
+            return
+
+        self.nstep_queue.append(
+            (state, action, reward, next_state, done, action_mask, next_action_mask)
+        )
+        # A full window gives one n-step transition; at the end of an episode
+        # every remaining start step is stored with its shorter (terminal)
+        # return, so non-terminal stored transitions always span exactly n
+        # steps and bootstrap with gamma ** n.
+        if len(self.nstep_queue) == self.n_step:
+            self._store_nstep()
+        if done:
+            while self.nstep_queue:
+                self._store_nstep()
+
+    def _store_nstep(self):
+        """Store the oldest queued step with the return of the queued window."""
+        ret = sum(
+            (self.gamma ** k) * item[2]
+            for k, item in enumerate(self.nstep_queue)
+        )
+        state, action, _, _, _, action_mask, _ = self.nstep_queue[0]
+        _, _, _, next_state, done, _, next_action_mask = self.nstep_queue[-1]
         self.replay_buffer.store(
             state,
             action,
-            reward,
+            ret,
             next_state,
             done,
             action_mask,
             next_action_mask
         )
+        self.nstep_queue.popleft()
 
     def update_target_network(self):
         """Copy the current online-network parameters to the target network."""
@@ -249,10 +291,11 @@ class DDQNAgent:
                 next_states_t
             ).gather(1, next_actions)
 
-            # Terminal states do not bootstrap into future reward.
+            # Terminal states do not bootstrap into future reward. With n-step
+            # returns the bootstrap state is n steps ahead (gamma ** n).
             targets = (
                 rewards_t
-                + self.gamma * (1.0 - dones_t) * next_target_q
+                + (self.gamma ** self.n_step) * (1.0 - dones_t) * next_target_q
             )
 
         # Mean-squared TD error.

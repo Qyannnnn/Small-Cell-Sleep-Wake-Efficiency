@@ -21,6 +21,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument('--final-dir', type=Path, required=True)
 ap.add_argument('--output', type=Path)
 ap.add_argument('--parallel', type=int, default=5)
+ap.add_argument('--seeds', nargs='*', help='Replay only these training seeds (default: all); v17 replays one seed to save CPU')
 ap.add_argument('--env', default='v9', choices=list(envs.ENVS), help='Network set-up of the final run (envs.py)')
 args = ap.parse_args()
 COMMON = envs.ENVS[args.env]['args']
@@ -38,8 +39,10 @@ def say(msg):
 
 
 def training_run(seed):
-    """Any trained run with this seed (all methods with one seed share the episode loads)."""
-    return sorted(p for p in (FIN / 'training').glob(f'*-seed{seed}') if p.is_dir() and (p / 'episodes.csv').exists())[0]
+    """Any trained run with this seed (all methods with one seed share the episode loads); the longest one, so a run cut short
+    (v17: laptop reboot during DDQN training) does not shorten the replay."""
+    runs = sorted(p for p in (FIN / 'training').glob(f'*-seed{seed}') if p.is_dir() and (p / 'episodes.csv').exists())
+    return max(runs, key=lambda p: sum(1 for _ in open(p / 'episodes.csv', errors='replace')))
 
 
 def make_trace(seed):
@@ -81,6 +84,8 @@ def arrivals(run_dir, steps_csv):
 
 
 seeds = sorted({p.name.rsplit('-seed', 1)[1] for p in (FIN / 'training').glob('*-seed*') if p.is_dir()}, key=int)
+if args.seeds:
+    seeds = [s for s in seeds if s in args.seeds]
 say(f'always-ACTIVE replay of the training episodes of {FIN.name}, seeds {seeds} -> {OUT}')
 with ThreadPoolExecutor(args.parallel) as ex:
     for msg in ex.map(run, seeds):

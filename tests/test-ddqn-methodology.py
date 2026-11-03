@@ -43,6 +43,26 @@ class Tests(unittest.TestCase):
   a.train_step();a.train_step()
   self.assertTrue(any(not torch.equal(x,y) for x,y in zip(before,a.online_network.parameters())))
   self.assertTrue(all(torch.equal(x,y) for x,y in zip(a.online_network.parameters(),a.target_network.parameters())))
+ def test_nstep_returns(self):
+  # n=3, gamma=.9, rewards 1..5, episode ends at step 5: windows give 5.23, 7.94, 10.65; the tail flushes 8.5 and 5.
+  a=m.ddqn.DDQNAgent(gamma=.9,n_step=3)
+  for t in range(5):a.store_transition(np.full(D,t),t%4,t+1.,np.full(D,t+1),t==4,[1]*4,[1]*4)
+  buf=list(a.replay_buffer.buffer)
+  self.assertEqual(len(buf),5);self.assertEqual(len(a.nstep_queue),0)
+  for (s0,act,r,ns,done,_,_),(t0,exp_r,exp_ns,exp_done) in zip(buf,[(0,5.23,3,False),(1,7.94,4,False),(2,10.65,5,True),(3,8.5,5,True),(4,5.,5,True)]):
+   self.assertEqual(s0[0],t0);self.assertEqual(act,t0%4);self.assertAlmostEqual(r,exp_r,places=5);self.assertEqual(ns[0],exp_ns);self.assertEqual(done,exp_done)
+  # Non-terminal n-step transition bootstraps with gamma**n from the state n steps ahead.
+  b=m.ddqn.DDQNAgent(batch_size=1,learning_rate=0,gamma=.9,n_step=3)
+  with torch.no_grad():
+   for net in (b.online_network,b.target_network):
+    for p in net.parameters():p.zero_()
+   b.target_network.network[-1].bias.fill_(10)
+  b.replay_buffer.store(np.zeros(D),0,5.23,np.zeros(D),False,[1]*4,[1]*4)
+  self.assertAlmostEqual(b.train_step(),(5.23+.9**3*10)**2,places=4)
+ def test_nstep_one_is_plain_ddqn(self):
+  a=m.ddqn.DDQNAgent(gamma=.9)
+  for t in range(3):a.store_transition(np.full(D,t),0,t+1.,np.full(D,t+1),t==2,[1]*4,[1]*4)
+  self.assertEqual([x[2] for x in a.replay_buffer.buffer],[1.,2.,3.])
  def test_weighted_fedavg(self):
   agents=[m.ddqn.DDQNAgent() for _ in range(2)]
   with torch.no_grad():

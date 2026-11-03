@@ -47,6 +47,7 @@ ap.add_argument('--output', type=Path)
 ap.add_argument('--name', default=None, help='Legacy folder prefix (<name>_<YYYYMMDD-HHMMSS>); default = next final-v<N>-<label>_<YYYYMMDD-HHMM>')
 ap.add_argument('--label', default='3agents', help='Short description in the folder name, e.g. 3agents, ddqn-sw05')
 ap.add_argument('--env', default='v9', choices=list(envs.ENVS), help='Simulated network set-up (envs.py): v9 = 7 SBS x 2 UEs, v10 = 5 SBS x 5-10 UEs')
+ap.add_argument('--n-step', default='1', help='DDQN n-step returns (1 = plain DDQN, up to v17); added to the DDQN arguments, also over --grid-dir')
 args = ap.parse_args()
 COMMON = envs.ENVS[args.env]['args']
 
@@ -85,6 +86,12 @@ if args.grid_dir and (args.grid_dir / 'best.json').exists():
 
 
 def hyper(algo):
+    if algo == 'ddqn' and args.n_step != '1':
+        return hyper_base(algo) + ['--n-step', args.n_step]
+    return hyper_base(algo)
+
+
+def hyper_base(algo):
     if algo in GRID_BEST:  # hyperparameters selected by grid-search.py (includes --algo, fixed values, weights)
         return list(GRID_BEST[algo]['args'])
     base = ['--algo', algo, '--gamma', args.gamma, '--weights', *args.weights, '--explore-active-prob', args.explore_active_prob]
