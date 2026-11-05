@@ -19,13 +19,14 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 
-W = {'E': 1, 'R': 1, 'L': 3, 'D': 1, 'C': 0.2}  # CP2 weights (training reward of the w_L 3 runs)
-LABEL = {'fed-ddqn': 'DF-DRL-ASM (federated DDQN)', 'fed-ppo': 'Federated PPO', 'fed-qlearning': 'Federated Q-learning',
-         'ind-ddqn': 'Independent DDQN', 'always-active': 'Always ACTIVE (same episodes)'}
+W = {'E': 1, 'R': 1, 'L': 3, 'D': 1, 'C': 0.2}  # CP2 weights (training reward of the w_L 3 runs); v19 reads them from config.json
+LABEL = {'fed-ddqn': 'Federated DDQN', 'fed-ppo': 'Federated PPO', 'fed-qlearning': 'Federated Q-learning',
+         'ind-ddqn': 'Independent DDQN', 'always-active': 'Always ACTIVE'}
 COLOR = {'fed-ddqn': '#1f77b4', 'fed-ppo': '#2ca02c', 'fed-qlearning': '#9467bd', 'ind-ddqn': '#ff7f0e', 'always-active': '#555555'}
 PACKET_BITS = 1200 * 8
 STEP_S = 0.001
 MA = 25
+MARK = {}  # --mark: method -> episode of the tested (early-stopped) checkpoint
 # SINR quality levels (supervisor): > 15 dB Excellent, 10-15 dB Good, 5-10 dB Fair / Regular, < 5 dB Poor
 SINR_LEVELS = [(15, 'Excellent > 15 dB'), (10, 'Good 10-15 dB'), (5, 'Fair 5-10 dB; Poor < 5 dB')]
 SINR_TEXT = 'Excellent > 15 dB, Good 10-15 dB, Fair 5-10 dB, Poor < 5 dB'
@@ -38,6 +39,39 @@ def read_steps(run_dir):
     return subprocess.run(['tar', '-xJOf', str(run_dir / 'raw-logs.tar.xz'), 'steps.csv'], capture_output=True, check=True, text=True).stdout
 
 
+# ---- MBS energy per episode (for network energy efficiency) ----
+# Training and v19 test runs store it in summary.json (episodes[k].mbs.modeled_energy_j); older test runs only in the
+# last '@FYP' line of simulator-<k>.log. Missing -> NaN, and the network EE of that episode is left out.
+def mbs_energy(run_dir):
+    out = {}
+    s = run_dir / 'summary.json'
+    if s.exists():
+        for e in json.loads(s.read_text()).get('episodes', []):
+            if 'modeled_energy_j' in (e.get('mbs') or {}):
+                out[int(e['episode'])] = float(e['mbs']['modeled_energy_j'])
+    for log in run_dir.glob('simulator-*.log'):
+        ep = int(log.stem.split('-')[1])
+        if ep in out:
+            continue
+        # the last complete '@FYP' line (a run cut off mid-write can leave a broken last line)
+        for line in reversed(log.read_text().splitlines()):
+            if not line.startswith('@FYP '):
+                continue
+            try:
+                out[ep] = float(json.loads(line[5:]).get('mbs', {}).get('modeled_energy_j', float('nan')))
+                break
+            except json.JSONDecodeError:
+                continue
+    return out
+
+
+def weights_of(run_dir):
+    """Reward weights the run used (config.json 'weights'); the CP2 default for older runs."""
+    c = run_dir / 'config.json'
+    w = json.loads(c.read_text()).get('weights') if c.exists() else None
+    return dict(zip('ERLDC', w)) if w else W
+
+
 def per_episode(job):
     """One training (or baseline) run -> one row per episode."""
     method, seed, run_dir, weights_wl = job
@@ -45,6 +79,8 @@ def per_episode(job):
     if (run_dir / 'episodes.csv').exists():
         for r in csv.DictReader(open(run_dir / 'episodes.csv')):
             loads.setdefault(int(r['episode']), float(r['load']))
+    mbs_j = mbs_energy(run_dir)
+    w = weights_of(run_dir)
     acc = defaultdict(lambda: defaultdict(float))
     for r in csv.DictReader(io.StringIO(read_steps(run_dir))):
         a = acc[int(r['episode'])]
@@ -62,11 +98,15 @@ def per_episode(job):
         a = acc[e]; n = a['n']
         energy_j = a['power'] * STEP_S
         cp2 = a['E'] / n + a['R'] / n - 3 * a['L'] / n - a['D'] / n - 0.2 * a['C'] / n
+        # reward with the run's own weights (v19: E 1, R 2, L 3, D 2, C 0.2), and network EE = bits / (SBS + MBS energy)
+        reward_w = (w['E'] * a['E'] + w['R'] * a['R'] - w['L'] * a['L'] - w['D'] * a['D'] - w['C'] * a['C']) / n
+        net_j = energy_j + mbs_j.get(e, float('nan'))
         rows.append(dict(method=method, seed=seed, episode=e, load=loads.get(e, ''),
                          E=a['E'] / n, R=a['R'] / n, L=a['L'] / n, D=a['D'] / n, C=a['C'] / n,
-                         reward_logged=a['reward'] / n, reward_cp2=cp2,
+                         reward_logged=a['reward'] / n, reward_cp2=cp2, reward_w=reward_w,
                          sbs_power_w=a['power'] / n, drop_pct=100 * a['drops'] / max(1, a['delivered'] + a['drops']),
                          ee_mbit_per_j=a['delivered'] * PACKET_BITS / energy_j / 1e6 if energy_j else 0,
+                         ee_network_mbit_per_j=a['delivered'] * PACKET_BITS / net_j / 1e6 if net_j else float('nan'),
                          sinr_db=a['sinr'] / a['sinr_n'] if a['sinr_n'] else float('nan'),
                          throughput_mbps_per_sbs=a['delivered'] * PACKET_BITS / (n * STEP_S) / 1e6,  # n = SBS-steps
                          delay_ms=1000 * a['delay_sum'] / max(1, a['delivered']),
@@ -80,36 +120,55 @@ def moving(y):
 
 
 def figure(data, key, ylabel, title, fname, out, pct_of_baseline=False, hlines=()):
+    """One training graph: x = training episode, one dot per episode = the real value, mean over the training seeds.
+    No moving average (user rule). pct_of_baseline: value as % of always ACTIVE on the same episode (100% line)."""
     fig, ax = plt.subplots(figsize=(10, 5.2))
     base = data.get('always-active', {})
-    for m in [m for m in LABEL if m in data and not (pct_of_baseline and m == 'always-active')]:  # baseline = the 100% line
-        curves, raws = [], []
+
+    # ---- one dot series per agent ----
+    # Each dot = that episode's value averaged over the 5 training seeds (no smoothing).
+    # Always ACTIVE (same loads and traffic as the agents) is drawn as grey dots underneath.
+    for m in [m for m in LABEL if m in data and not (pct_of_baseline and m == 'always-active')]:
+        raws = []
         for s, rows in sorted(data[m].items()):
             y = np.array([r[key] for r in rows], float)
             if pct_of_baseline:
                 if s not in base:
                     continue
                 y = 100 * y / np.array([r[key] for r in base[s]], float)
-            raws.append(y); curves.append(moving(y))
-        if not curves:
+            raws.append(y)
+        if not raws:
             continue
-        n = min(map(len, curves)); C = np.array([c[:n] for c in curves]); x = np.arange(n)
-        raw = np.nanmean(np.array([r[:n] for r in raws]), axis=0)  # each episode, mean over the seeds
-        ls = '--' if m == 'always-active' else '-'
-        ax.plot(x, raw, color=COLOR[m], lw=.6, alpha=.22)
-        ax.plot(x, C.mean(0), color=COLOR[m], lw=2.2, ls=ls, label=f'{LABEL[m]} ({len(curves)} seeds)')
-        if m != 'always-active':
-            ax.fill_between(x, C.min(0), C.max(0), color=COLOR[m], alpha=.1, lw=0)
+        n = min(map(len, raws))
+        x = np.arange(n)
+        y = np.nanmean(np.array([r[:n] for r in raws]), axis=0)
+        ax.plot(x, y, ls='none', marker='o', ms=2.4, alpha=.65, color=COLOR[m], label=LABEL[m],
+                zorder=1 if m == 'always-active' else 2)
+
+        # the tested checkpoint (model selection), if given with --mark
+        if m in MARK and MARK[m] < n:
+            e = MARK[m]
+            ax.plot(e, y[e], marker='*', ms=14, color=COLOR[m], mec='black', mew=.8, zorder=5)
+            ax.annotate(f'tested (ep {e})', (e, y[e]), xytext=(0, 10), textcoords='offset points',
+                        ha='center', va='bottom', fontsize=7.5, color=COLOR[m], fontweight='bold')
+
+    # ---- reference lines and labels ----
+    # 100% = always ACTIVE for the relative graphs; red dotted = QoS limit / SINR quality levels.
+    # Grey band = the ACTIVE warm-up of DDQN and Q-learning (first 20 episodes).
     if pct_of_baseline:
-        ax.axhline(100, color='#555555', ls='--', lw=1.5, label='Always ACTIVE = 100%')
+        ax.axhline(100, color='#555555', ls='--', lw=1.5, label='Always ACTIVE')
     for yv, lab in hlines:
-        ax.axhline(yv, color='red', ls=':', lw=1.2); ax.text(1.0, yv, f' {lab}', color='red', va='center', fontsize=8, transform=ax.get_yaxis_transform())
-    ax.axvspan(0, 20, color='#bbbbbb', alpha=.35, lw=0, label='ACTIVE warm-up, DDQN and Q-learning only (20 episodes)')
-    ax.set_xlabel('Training episode'); ax.set_ylabel(ylabel); ax.grid(alpha=.3)
-    ax.set_title(f'{title}\n(faint = each episode, mean of seeds; bold = {MA}-episode moving average; band = range over seeds; '
-                 f'load ~ U(0.3, 2.0) per episode)', fontsize=9.5)
-    ax.legend(fontsize=8, loc='best')
-    fig.tight_layout(); fig.savefig(out / fname, dpi=150); plt.close(fig)
+        ax.axhline(yv, color='red', ls=':', lw=1.2)
+        ax.text(1.0, yv, f' {lab}', color='red', va='center', fontsize=8, transform=ax.get_yaxis_transform())
+    ax.axvspan(0, 20, color='#bbbbbb', alpha=.35, lw=0, label='Warm-up')
+    ax.set_xlabel('Training episode')
+    ax.set_ylabel(ylabel)
+    ax.set_title(title, fontsize=11)
+    ax.grid(alpha=.3)
+    ax.legend(fontsize=8, loc='best', markerscale=2.5)
+    fig.tight_layout()
+    fig.savefig(out / fname, dpi=150)
+    plt.close(fig)
     return fname
 
 
@@ -117,7 +176,9 @@ if __name__ == '__main__':
     ap = argparse.ArgumentParser()
     ap.add_argument('--final-dir', type=Path, required=True)
     ap.add_argument('--baseline-dir', type=Path)
+    ap.add_argument('--mark', default='', help='Early-stopped methods and the episode of the tested checkpoint, e.g. fed-ddqn=200,ind-ddqn=300')
     args = ap.parse_args()
+    MARK.update({m: int(e) for m, e in (kv.split('=') for kv in args.mark.split(',') if kv)})
     FIN = args.final_dir.resolve()
     jobs = [(p.name.rsplit('-seed', 1)[0], p.name.rsplit('-seed', 1)[1], p, None)
             for p in sorted((FIN / 'training').glob('*-seed*')) if p.is_dir()]
@@ -133,21 +194,22 @@ if __name__ == '__main__':
         data[r['method']][r['seed']].append(r)
     G = FIN / 'graphs'
     made = []
-    cfg0 = json.loads(next(p for p in sorted((FIN / 'training').glob('*-seed*/config.json'))).read_text())
-    rref = cfg0.get('throughput_reference_mbps', 75)
-    for k, name, desc in [('E', 'energy', 'E = (22.7 W - P) / 22.7 W, weight +1'), ('R', 'throughput', f'R = min(1, Mbps / {rref:g}), weight +1'),
-                          ('L', 'packet_loss', 'L = dropped / (served + dropped), weight -3'), ('D', 'delay', 'D = min(1, delay / 50 ms), weight -1'),
-                          ('C', 'switching', 'C = 1 when a mode change starts, weight -0.2')]:
-        made.append(figure(data, k, f'Reward term {k} (mean per SBS per step)', f'Reward term {k} during training: {desc}',
-                           f'20_episode_term_{k}_{name}.png', G))
-    made.append(figure(data, 'reward_cp2', 'Reward per SBS per step (CP2 weights)', 'Total reward during training', '20_episode_reward.png', G))
-    made.append(figure(data, 'drop_pct', 'Packet drop (%)', 'Packet drop during training', '20_episode_packet_drop.png', G,
-                       hlines=[(5, 'CP2 QoS limit 5%')]))
-    made.append(figure(data, 'ee_mbit_per_j', 'SBS energy efficiency (Mbit/J)', 'Energy efficiency during training', '20_episode_energy_efficiency.png', G))
-    made.append(figure(data, 'ee_mbit_per_j', 'Energy efficiency (% of always ACTIVE, same episode)', 'Energy efficiency during training, relative to always ACTIVE',
+    # ---- graph list (short titles, units in brackets) ----
+    # Reward terms are the raw terms (0..1, before weighting); the total reward uses the run's own weights.
+    # Energy efficiency: network = SBS + MBS energy (main), SBS only = second graph.
+    for k, name, title in [('E', 'energy', 'Reward term E (energy)'), ('R', 'throughput', 'Reward term R (throughput)'),
+                           ('L', 'packet_loss', 'Reward term L (packet loss)'), ('D', 'delay', 'Reward term D (delay)'),
+                           ('C', 'switching', 'Reward term C (switching)')]:
+        made.append(figure(data, k, f'Term {k} (per SBS per step)', title, f'20_episode_term_{k}_{name}.png', G))
+    made.append(figure(data, 'reward_w', 'Reward (per SBS per step)', 'Total reward', '20_episode_reward.png', G))
+    made.append(figure(data, 'drop_pct', 'Packet drop (%)', 'Packet drop', '20_episode_packet_drop.png', G,
+                       hlines=[(5, 'QoS limit 5%')]))
+    made.append(figure(data, 'ee_network_mbit_per_j', 'Network energy efficiency (Mbit/J)', 'Network energy efficiency (SBS + MBS)',
+                       '20_episode_energy_efficiency_network.png', G))
+    made.append(figure(data, 'ee_mbit_per_j', 'SBS energy efficiency (Mbit/J)', 'SBS energy efficiency', '20_episode_energy_efficiency.png', G))
+    made.append(figure(data, 'ee_network_mbit_per_j', 'Network energy efficiency (% of always ACTIVE)', 'Network energy efficiency vs always ACTIVE',
                        '20_episode_energy_efficiency_pct.png', G, pct_of_baseline=True))
-    made.append(figure(data, 'sbs_power_w', 'Energy use (% of always ACTIVE, same episode)', 'SBS energy use during training, relative to always ACTIVE',
+    made.append(figure(data, 'sbs_power_w', 'SBS energy use (% of always ACTIVE)', 'SBS energy use vs always ACTIVE',
                        '20_episode_energy_use_pct.png', G, pct_of_baseline=True))
-    made.append(figure(data, 'sinr_db', 'SINR while serving (dB)', f'SINR during training (quality levels: {SINR_TEXT})',
-                       '20_episode_sinr.png', G, hlines=SINR_LEVELS))
+    made.append(figure(data, 'sinr_db', 'SINR (dB)', 'SINR while serving', '20_episode_sinr.png', G, hlines=SINR_LEVELS))
     print('written csv/training_episode_metrics.csv and', ', '.join(made))
