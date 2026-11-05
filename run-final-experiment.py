@@ -48,6 +48,10 @@ ap.add_argument('--name', default=None, help='Legacy folder prefix (<name>_<YYYY
 ap.add_argument('--label', default='3agents', help='Short description in the folder name, e.g. 3agents, ddqn-sw05')
 ap.add_argument('--env', default='v9', choices=list(envs.ENVS), help='Simulated network set-up (envs.py): v9 = 7 SBS x 2 UEs, v10 = 5 SBS x 5-10 UEs')
 ap.add_argument('--n-step', default='1', help='DDQN n-step returns (1 = plain DDQN, up to v17); added to the DDQN arguments, also over --grid-dir')
+ap.add_argument('--checkpoint-every', default='0', help='v19: keep a model checkpoint every N training episodes, for choosing the tested model')
+ap.add_argument('--train-only', action='store_true', help='v19: stop after training (the tested checkpoint is chosen afterwards by select-checkpoint.py)')
+ap.add_argument('--models', default='training',
+                help='Folder under the run folder whose <method>-seed<s>/agent-<i>.pt are tested (v19: selected = the chosen checkpoints)')
 args = ap.parse_args()
 COMMON = envs.ENVS[args.env]['args']
 
@@ -133,16 +137,34 @@ for spec in args.reuse:
             say(f'reused {src} -> {dst.name}')
 
 
+# ---- finished or not ----
+# A run counts as done only when its summary.json says PASS. A crashed / killed / timed-out run (no summary,
+# or status PARTIAL) is never counted as done: training resumes it, evaluation moves it aside and runs it again.
+def finished(d):
+    p = d / 'summary.json'
+    return p.exists() and json.loads(p.read_text()).get('status') == 'PASS'
+
+
+def set_aside(d):
+    """Move an unfinished evaluation folder to <ROOT>/incomplete/ (kept as evidence) so it can be run again."""
+    if d.exists():
+        dst = ROOT / 'incomplete' / f'{d.name}_{time.strftime("%Y%m%d-%H%M%S")}'
+        dst.parent.mkdir(exist_ok=True)
+        shutil.move(str(d), str(dst))
+
+
 def train(job):
     method, seed = job
     algo, federated = METHODS[method]
     out = ROOT / 'training' / f'{method}-seed{seed}'
-    if (out / 'summary.json').exists():
+    if finished(out):
         return f'{out.name} already trained'
     t0 = time.time()
+    # --resume: continue from resume.pt after a crash or restart; --checkpoint-every: model checkpoints for selection.
     rc = run([PY, 'train-ddqn-mbs-experiment.py', *COMMON, *hyper(algo), '--episodes', str(args.episodes), '--load', '0',
               '--seed', seed, '--fedavg-interval', args.fedavg_interval if federated else '0', '--fedavg-scope', args.fedavg_scope,
-              '--max-wall-seconds', '86400', '--output', str(out)], str(out) + '.stdout')
+              '--max-wall-seconds', '86400', '--resume', '--checkpoint-every', args.checkpoint_every,
+              '--output', str(out)], str(out) + '.stdout')
     return f'{out.name} training exit={rc} {int(time.time() - t0)}s'
 
 
@@ -150,12 +172,13 @@ def evaluate(job):
     kind, seed, load = job  # load is a CP2 test load or 'milan-<day>'
     name = f'{kind}-seed{seed}-l{load}' if seed else f'{kind}-l{load}'
     out = ROOT / 'evaluation' / name
-    if (out / 'summary.json').exists():
+    if finished(out):
         return None
+    set_aside(out)
     if kind == 'always-active':
         cmd = [PY, 'run-all-active-baseline.py', *COMMON, '--fixed-action', '0']
     else:
-        cmd = [PY, 'evaluate-ddqn.py', *COMMON, '--checkpoint-dir', str(ROOT / 'training' / f'{kind}-seed{seed}')]
+        cmd = [PY, 'evaluate-ddqn.py', *COMMON, '--checkpoint-dir', str(ROOT / args.models / f'{kind}-seed{seed}')]
     if load.startswith('milan-'):
         rows_range = dict(trace_days)[load[6:]]
         cmd += ['--trace', str(args.trace.resolve()), '--trace-rows', rows_range, '--seed', TRACE_SEED, '--load', '1']
@@ -170,6 +193,12 @@ say(f'training {len(jobs)} runs x {args.episodes} episodes -> {ROOT}')
 with ThreadPoolExecutor(args.parallel) as pool:
     for f in as_completed([pool.submit(train, j) for j in jobs]):
         say(f.result())
+
+# v19: training only; testing runs later on the chosen checkpoints (--models selected).
+if args.train_only:
+    unfinished = [f'{m}-seed{s}' for m, s in jobs if not finished(ROOT / 'training' / f'{m}-seed{s}')]
+    say(f'TRAINING DONE ({len(jobs) - len(unfinished)} of {len(jobs)} PASS{"; unfinished: " + ", ".join(unfinished) if unfinished else ""})')
+    sys.exit(0 if not unfinished else 1)
 
 loads = ([] if args.skip_synthetic_eval else TEST_LOADS) + [f'milan-{d}' for d, _ in trace_days]
 ejobs = [(m, s, l) for m, s in jobs for l in loads] + [('always-active', '', l) for l in loads]

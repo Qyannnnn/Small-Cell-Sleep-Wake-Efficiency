@@ -105,11 +105,25 @@ PRESETS = {
                'qlearning': {'gamma': '0.99', 'w_loss': '3'}},
         seeds=['13', '10013'], val_loads=['0.1', '0.3', '0.7', '1', '1.5'], select=['0.1', '0.3', '0.7', '1'], robust='1.5',
         tau=0.02, robust_margin=0.02, rule='excess-every-seed-every-load'),
+
+    # v19 (run with --env v19): full re-tune on the fixed 42-UE layout. 8 settings per agent (the v9 grid without w_L),
+    # 3 seeds, DDQN with n-step 16 returns, reward weights E 1, R 2, L 3, D 2, C 0.2 for every agent.
+    # Rule = the v19 model-selection rule: feasible = drop <= 5% at every selection load in every seed (and load 1.5 at
+    # most 5 points above always ACTIVE); best = highest validation reward among feasible combinations.
+    'v19': dict(
+        grids={'ddqn': {'lr': ['0.001', '0.0005'], 'epsilon_horizon': ['20000', '40000'], 'target_sync': ['200', '500']},
+               'ppo': {'lr': ['0.001', '0.0003'], 'rollout': ['256', '512'], 'entropy': ['0.01', '0.001']},
+               'qlearning': {'alpha': ['0.05', '0.1', '0.3', '0.5'], 'epsilon_horizon': ['20000', '40000']}},
+        fixed={'ddqn': {'gamma': '0.99', 'n_step': '16'}, 'ppo': {'gamma': '0.99'}, 'qlearning': {'gamma': '0.99'}},
+        weights=['1', '2', '3', '2', '0.2'],
+        seeds=['13', '10013', '20013'], val_loads=['0.1', '0.3', '0.7', '1', '1.5'], select=['0.1', '0.3', '0.7', '1'], robust='1.5',
+        tau=0.05, robust_margin=0.05, rule='reward-every-seed-every-load'),
 }
 # Grid name -> trainer option ('w_loss' becomes the third reward weight).
 FLAG = {'lr': '--lr', 'alpha': '--lr', 'gamma': '--gamma', 'epsilon_horizon': '--epsilon-horizon', 'target_sync': '--target-sync',
-        'rollout': '--ppo-rollout', 'entropy': '--ppo-entropy'}
-SHORT = {'lr': 'lr', 'alpha': 'a', 'gamma': 'g', 'epsilon_horizon': 'ke', 'target_sync': 'kt', 'rollout': 'ro', 'entropy': 'ent', 'w_loss': 'wl'}
+        'rollout': '--ppo-rollout', 'entropy': '--ppo-entropy', 'n_step': '--n-step'}
+SHORT = {'lr': 'lr', 'alpha': 'a', 'gamma': 'g', 'epsilon_horizon': 'ke', 'target_sync': 'kt', 'rollout': 'ro', 'entropy': 'ent', 'w_loss': 'wl',
+         'n_step': 'n'}
 # Fixed for every agent in every preset.
 BASE = {'ddqn': ['--batch-size', '64', '--replay-capacity', '25000', '--hidden', '64', '64', '--warmup-active-episodes', '20',
                  '--explore-active-prob', '0.5'],
@@ -155,7 +169,7 @@ def combos(algo):
 def cli(algo, params):
     """Trainer arguments for one combination: base + preset fixed values + searched values."""
     allp = {**P['fixed'][algo], **params}
-    weights = list(CP2_WEIGHTS)
+    weights = list(P.get('weights', CP2_WEIGHTS))
     if 'w_loss' in allp:
         weights[2] = allp['w_loss']
     out = ['--algo', algo, *BASE[algo], '--weights', *weights]
@@ -177,7 +191,7 @@ def run_dir(algo, name, seed):
 CFG_KEY = {'--algo': 'algo', '--lr': 'lr', '--gamma': 'gamma', '--epsilon-horizon': 'epsilon_horizon', '--target-sync': 'target_sync',
            '--ppo-rollout': 'ppo_rollout', '--ppo-entropy': 'ppo_entropy', '--batch-size': 'batch_size', '--replay-capacity': 'replay_capacity',
            '--warmup-active-episodes': 'warmup_active_episodes', '--explore-active-prob': 'explore_active_prob', '--hidden': 'hidden',
-           '--weights': 'weights'}
+           '--weights': 'weights', '--n-step': 'n_step'}
 _reusable = None
 
 
@@ -219,10 +233,26 @@ def find_reusable(algo, params, seed):
     return hits[0] if hits else None
 
 
+# ---- finished or not ----
+# A run counts as done only when its summary.json says PASS. A crashed / killed / timed-out run (no summary,
+# or status PARTIAL) is never counted as done: training resumes it, evaluation moves it aside and runs it again.
+def finished(d):
+    p = d / 'summary.json'
+    return p.exists() and json.loads(p.read_text()).get('status') == 'PASS'
+
+
+def set_aside(d):
+    """Move an unfinished evaluation folder to <OUT>/incomplete/ (kept as evidence) so it can be run again."""
+    if d.exists():
+        dst = OUT / 'incomplete' / f'{d.relative_to(OUT).as_posix().replace("/", "__")}_{time.strftime("%Y%m%d-%H%M%S")}'
+        dst.parent.mkdir(exist_ok=True)
+        shutil.move(str(d), str(dst))
+
+
 def train(job):
     algo, name, params, seed = job
     d = run_dir(algo, name, seed)
-    if (d / 'train' / 'summary.json').exists():
+    if finished(d / 'train'):
         return f'{algo}/{name}/seed{seed} already trained'
     src = find_reusable(algo, params, seed) if args.reuse_from and not d.exists() else None
     if src:
@@ -231,17 +261,19 @@ def train(job):
         return f'{algo}/{name}/seed{seed} reused (hard link) from {src}'
     d.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
+    # --resume: continue from train/resume.pt after a crash or restart (starts fresh when there is none).
     rc = run([PY, 'train-ddqn-mbs-experiment.py', *COMMON, *cli(algo, params), '--episodes', str(args.episodes), '--load', '0',
               '--seed', seed, '--fedavg-interval', args.fedavg_interval, '--fedavg-scope', args.fedavg_scope,
-              '--max-wall-seconds', '86400', '--output', str(d / 'train')], d / 'train.stdout')
+              '--max-wall-seconds', '86400', '--resume', '--output', str(d / 'train')], d / 'train.stdout')
     return f'{algo}/{name}/seed{seed} training exit={rc} {int(time.time() - t0)}s'
 
 
 def evaluate(job):
     target, load = job  # target = a run directory (Path) or 'baseline'
     out = (OUT / 'baseline' if target == 'baseline' else target) / f'eval-l{load}'
-    if (out / 'summary.json').exists():
+    if finished(out):
         return None
+    set_aside(out)
     if target == 'baseline':
         cmd = [PY, 'run-all-active-baseline.py', *COMMON, '--fixed-action', '0']
     else:
@@ -306,13 +338,17 @@ def rank():
                 row[f'l{l}_drop_worst'] = max(ms[l]['drop'] for ms in per_seed.values())
                 row[f'l{l}_active'] = st.mean(ms[l]['active'] for ms in per_seed.values())
             rows.append(row)
-    rows.sort(key=lambda r: (r['algo'], not r['feasible'], r['power_w'] if r['feasible'] else r['violation']))
+    # Ranking among feasible combinations: highest validation reward (v19 rule) or lowest SBS power (earlier presets).
+    by_reward = P['rule'].startswith('reward')
+    best_text = 'highest validation reward among feasible' if by_reward else 'lowest power among feasible'
+    rows.sort(key=lambda r: (r['algo'], not r['feasible'],
+                             (-r['reward'] if by_reward else r['power_w']) if r['feasible'] else r['violation']))
     best = {}
     for algo in args.algos:
         mine = [r for r in rows if r['algo'] == algo]
         if mine:
             pick = next((r for r in mine if r['feasible']), None)
-            rule = 'lowest power among feasible'
+            rule = best_text
             if pick is None:
                 pick = min(mine, key=lambda r: (r['violation'], r['power_w']))
                 rule = 'no feasible combination: smallest worst-case violation'
@@ -322,7 +358,8 @@ def rank():
     (OUT / 'best.json').write_text(json.dumps(dict(best=best, preset=args.preset, baseline={l: base[l] for l in VAL_LOADS},
                                                    seeds=SEEDS, select_loads=SELECT, robust_load=ROBUST, tau=TAU, robust_margin=MARGIN,
                                                    rule=P['rule'], episodes=args.episodes, fedavg_interval=args.fedavg_interval,
-                                                   fedavg_scope=args.fedavg_scope, grids=GRIDS, fixed=P['fixed'], base=BASE), indent=2))
+                                                   fedavg_scope=args.fedavg_scope, grids=GRIDS, fixed=P['fixed'], base=BASE,
+                                                   weights=P.get('weights', CP2_WEIGHTS)), indent=2))
     flat = [{k: (json.dumps(v) if isinstance(v, dict) else v) for k, v in r.items()} for r in rows]
     if flat:
         with open(OUT / 'ranking.csv', 'w', newline='') as f:
@@ -330,7 +367,7 @@ def rank():
     every = 'every seed and every load' if P['rule'] != 'mean' else 'on average'
     limit = f'drop <= always ACTIVE + {TAU * 100:.0f} points' if P['rule'] == 'excess-every-seed-every-load' else f'drop <= {TAU:.0%}'
     lines = ([f'Restricted to {ONLY} for every agent.'] if ONLY else []) + [f'Preset {args.preset}: seeds {SEEDS}; feasible = {limit} {every} of {SELECT}, and load-{ROBUST} drop',
-             f'<= always ACTIVE + {MARGIN * 100:.0f} points in every seed; best = lowest mean SBS power among feasible.', '',
+             f'<= always ACTIVE + {MARGIN * 100:.0f} points in every seed; best = {best_text}.', '',
              f"ALWAYS ACTIVE: power {st.mean(base[l]['power'] for l in SELECT):.2f} W, drop {100 * st.mean(base[l]['drop'] for l in SELECT):.1f}% "
              f"(" + ', '.join(f"{l}: {100 * base[l]['drop']:.1f}%" for l in SELECT) + "), "
              f"load-{ROBUST} drop {100 * base[ROBUST]['drop']:.1f}%"]
