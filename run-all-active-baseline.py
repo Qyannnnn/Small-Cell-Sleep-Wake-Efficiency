@@ -79,6 +79,7 @@ def main():
     ap.add_argument('--sbs-bandwidth-mhz',type=float,default=20,help='SBS carrier bandwidth in MHz (v9-v11: 20; v12: 100)')
     ap.add_argument('--ue-dist-random',action='store_true',help='v14: v9 layout with each UE at U(--ue-dist-min, --ue-dist-max) m')
     ap.add_argument('--ue-nearest-home',action='store_true',help='Random distances: keep each UE nearer to its own SBS')
+    ap.add_argument('--ue-positions',type=str,help='v19: fixed layout CSV (sbs, distance_m, x_m, y_m per UE), the same in every episode')
     ap.add_argument('--traffic-scale',type=float,default=1,help='Multiplier of every SBS offered traffic (v9: 1; v14: 0.5)')
     ap.add_argument('--mbs-tx-power-dbm',type=float,default=23,help='MBS transmit power in dBm (up to v12: 23; v13: 43)')
     ap.add_argument('--mbs-packets-per-step',type=int,default=10,help='MBS send budget per 1 ms step, shared by all SBS (up to v16: 10; v17: scaled to the traffic)')
@@ -140,6 +141,13 @@ def main():
         if args.ues_min: command += [f'--uesMin={args.ues_min}',f'--uesMax={args.ues_max}',f'--ueDistMin={args.ue_dist_min}',f'--ueDistMax={args.ue_dist_max}',f'--ueTrafficRef={args.ue_traffic_ref}']
         if args.ue_dist_random: command += ['--ueDistRandom=1',f'--ueDistMin={args.ue_dist_min}',f'--ueDistMax={args.ue_dist_max}']
         if args.ue_nearest_home: command.append('--ueNearestHome=1')
+
+        # v19 fixed layout: the same UE positions every episode; traffic per SBS grows with its UE count.
+        if args.ue_positions:
+            command.append(f'--uePositions={Path(args.ue_positions).resolve()}')
+            command.append(f'--ueTrafficRef={args.ue_traffic_ref}')
+            command.append('--attachSeconds=1.0')
+
         if args.traffic_scale != 1: command.append(f'--trafficScale={args.traffic_scale:g}')
         if args.indoor_share: command += [f'--indoorShare={args.indoor_share}',f'--o2iLowLossShare={args.o2i_low_loss_share}']
         command += [f'--{k}={v}' for k, v, d in [('trafficRef',args.traffic_ref,15),('rRefMbps',args.r_ref_mbps,75),('sinrMinDb',args.sinr_min_db,40),('sinrMaxDb',args.sinr_max_db,80)] if v != d]
@@ -222,7 +230,7 @@ def main():
           if gymenv: gymenv.close();gymenv=None
           proc.wait(timeout=30)
           if proc.returncode: raise RuntimeError(f'simulator exit {proc.returncode}')
-          summary.append(dict(episode=ep,load=episode_load,steps=step+1,rewards=rewards.tolist(),mean_loss=float(np.mean(losses)) if losses else None,simulation_totals=obs.get("totals")))
+          summary.append(dict(episode=ep,load=episode_load,steps=step+1,rewards=rewards.tolist(),mean_loss=float(np.mean(losses)) if losses else None,simulation_totals=obs.get("totals"),mbs=obs.get("mbs",{})))
           previous_end=[agent_progress(a) for a in agents]
           persistence_file.write(json.dumps(dict(episode=ep,start=progress_start,end=previous_end,previous_episode_persisted=ep>0))+'\n');persistence_file.flush()
           for i,a in enumerate(agents):

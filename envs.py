@@ -38,7 +38,14 @@ v17 : v16 with the MBS send budget scaled to the traffic (2 packets per 1 ms ste
       almost always (13.7% drop at load 1). v9's MBS carried ~24% of its load-1 traffic; with budget 2 all-asleep loses
       0% at load 0.3, 23% at 0.7 and 41% at 1.0, while always ACTIVE is unchanged (1.9% at load 1)
       (results/calibration-v17-mbs_20261102-2156).
+v19 : v17 with FIXED users (supervisor layout, 4 Nov 2026): 10, 10, 10, 7, 5 UEs per SBS (42) at the positions in
+      layouts/v19-ue-positions.csv (distances spread evenly over 10-100 m, each UE nearest its own SBS), the same in
+      every episode (results/topology-v19_20261104-1106/topology.png). Traffic per SBS = load * count_i / 40, as v17.
 """
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+
 COMMON_V9 = ['--backend', 'nr', '--agents', '7', '--sbs', '7', '--ues-per-sbs', '2', '--steps', '128', '--mbs-offload']
 ENVS = {
     'v9': dict(sbs=7, random_ues=False, args=COMMON_V9),
@@ -73,14 +80,28 @@ ENVS = {
         '--ues-min', '5', '--ues-max', '10', '--ue-dist-min', '10', '--ue-dist-max', '100', '--ue-nearest-home',
         '--ue-traffic-ref', '40', '--traffic-ref', '5', '--r-ref-mbps', '26', '--sinr-min-db', '30', '--sinr-max-db', '70',
         '--mbs-packets-per-step', '2', '--mbs-capacity', '20']),
+
+    # v19 (supervisor layout, 4 Nov): the v17 network (5 SBS on a 100 m ring, MBS 2 packets/ms, queue 20),
+    # but FIXED users: 10, 10, 10, 7, 5 per SBS at the positions in layouts/v19-ue-positions.csv (10-100 m),
+    # the same in every episode. Traffic per SBS still grows with its UE count (ue-traffic-ref 40, as v17).
+    # Reward weights (user decision 4 Nov, "closer to real networks"): E 1, R 2, L 3, D 2, C 0.2 for every agent,
+    # so validation, tests and always ACTIVE are scored with the same reward the agents train on.
+    'v19': dict(sbs=5, random_ues=False, ue_scaled=True, args=[
+        '--backend', 'nr', '--agents', '5', '--sbs', '5', '--ues-per-sbs', '2', '--steps', '128', '--mbs-offload',
+        '--ue-positions', str(HERE / 'layouts' / 'v19-ue-positions.csv'),
+        '--ue-traffic-ref', '40', '--traffic-ref', '5', '--r-ref-mbps', '26', '--sinr-min-db', '30', '--sinr-max-db', '70',
+        '--mbs-packets-per-step', '2', '--mbs-capacity', '20',
+        '--weights', '1', '2', '3', '2', '0.2']),
 }
 
 
 def sbs_loads(env, load):
     """Per-SBS load factors to pass explicitly (trace rows) so that an episode matches one run with --load <load>.
-    In v10 the simulator scales each SBS's factor by its UE count itself, so every SBS gets the episode load."""
+    In v10 and later (random UEs, or the v19 fixed layout: ue_scaled) the simulator scales each SBS's factor by its UE
+    count itself, so every SBS gets the episode load."""
     e = ENVS[env]
-    return [load] * e['sbs'] if e['random_ues'] else [load * (.7 + .1 * i) for i in range(e['sbs'])]
+    scaled = e.get('ue_scaled', e['random_ues'])
+    return [load] * e['sbs'] if scaled else [load * (.7 + .1 * i) for i in range(e['sbs'])]
 
 
 def n_sbs(common):

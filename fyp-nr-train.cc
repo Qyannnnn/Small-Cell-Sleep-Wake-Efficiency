@@ -8,7 +8,9 @@
 #include "ns3/point-to-point-module.h"
 #include "nr-training-controller.h"
 #include <cmath>
+#include <fstream>
 #include <random>
+#include <sstream>
 using namespace ns3;
 int main(int argc,char** argv) {
  uint32_t openGymPort=0;
@@ -31,6 +33,9 @@ int main(int argc,char** argv) {
  // Indoor UEs (3GPP O2I): share of UE links that are outdoor-to-indoor, which adds building penetration loss, and the
  // share of those with the low-loss (vs high-loss) building model. 0 = all outdoor (ns-3 default, used up to v9).
  double indoorShare=0,o2iLowLossShare=1;
+ // v19: fixed layout from a CSV (columns sbs = 1-based SBS, distance_m, x_m, y_m; one row per UE, grouped by SBS). It sets
+ // each SBS's UE count and every UE position (the same in every episode); traffic scales with the count as in the random layout.
+ std::string uePositions;
  double attachSeconds=0.5; // time for all UEs to attach before the first decision step and traffic
  std::string scheduler="tdma-rr"; // NR MAC scheduler: tdma-rr (up to v9), ofdma-rr, ofdma-pf
  // Antenna array side (rows = columns) of every gNB and UE; ns-3 default 4 (4x4, used up to v9). With ideal per-UE
@@ -47,11 +52,11 @@ int main(int argc,char** argv) {
  // on wake-up; use 1 MB. Still overridable, e.g. --ns3::LteRlcUm::MaxTxBufferSize=10240.
  Config::SetDefault("ns3::LteRlcUm::MaxTxBufferSize",UintegerValue(1024*1024));
  Config::SetDefault("ns3::LteRlcAm::MaxTxBufferSize",UintegerValue(1024*1024));
- CommandLine cmd; cmd.AddValue("verifyGymSerialization","Compare gym containers against pipe values without TCP",verifyGymSerialization); cmd.AddValue("diagnosticUngatedSleep","Diagnostic-only legacy user-plane sleep behavior",diagnosticUngatedSleep); cmd.AddValue("mbsOffload","Experimental dual-interface MBS NR fallback",mbsOffload); cmd.AddValue("mbsCapacity","MBS admitted outstanding packet limit",mbsCapacity); cmd.AddValue("mbsPacketsPerStep","MBS application send budget per 1 ms",mbsPacketsPerStep); cmd.AddValue("openGymPort","Optional ns3-gym port (0 uses stdio)",openGymPort); cmd.AddValue("numSbs","SBS count",numSbs); cmd.AddValue("uesPerSbs","UEs per SBS",numUesPerSbs); cmd.AddValue("steps","control steps",steps); cmd.AddValue("seed","seed",seed); cmd.AddValue("load","offered load",load); cmd.AddValue("sbsLoads","Optional comma-separated load factor per SBS (overrides load*(0.7+0.1 i))",sbsLoads); cmd.AddValue("diagnosticsPrefix","Optional CSV diagnostic prefix (empty disables)",diagnosticsPrefix); cmd.AddValue("diagnosticMcs0","Diagnostic-only MCS-0 control; requires diagnosticsPrefix",diagnosticMcs0); cmd.AddValue("uesMin","Random layout: minimum UEs per SBS (0 = fixed layout)",uesMin); cmd.AddValue("uesMax","Random layout: maximum UEs per SBS",uesMax); cmd.AddValue("ueDistMin","Random layout: minimum UE-SBS distance (m)",ueDistMin); cmd.AddValue("ueDistMax","Random layout: maximum UE-SBS distance (m)",ueDistMax); cmd.AddValue("ueDistRandom","Fixed UE count, random UE-SBS distance U(ueDistMin, ueDistMax) m",ueDistRandom); cmd.AddValue("ueNearestHome","Random distances: keep each UE nearer to its own SBS than to any other",ueNearestHome); cmd.AddValue("trafficScale","Multiplier of every SBS offered traffic (1 = v9)",trafficScale); cmd.AddValue("ueTrafficRef","Random layout: UEs at which an SBS offers the reference load",ueTrafficRef); cmd.AddValue("indoorShare","Share of O2I (indoor) UE links, 3GPP building penetration loss (0 = all outdoor)",indoorShare); cmd.AddValue("o2iLowLossShare","Share of indoor links with the low-loss building model",o2iLowLossShare); cmd.AddValue("attachSeconds","Attach time before the first step and traffic (s)",attachSeconds); cmd.AddValue("scheduler","NR MAC scheduler: tdma-rr, ofdma-rr or ofdma-pf",scheduler); cmd.AddValue("antennaSide","Antenna array rows = columns of every gNB and UE (ns-3 default 4)",antennaSide); cmd.AddValue("sbsRing","Five-SBS layout: pentagon radius around the MBS (m)",sbsRing); cmd.AddValue("sbsBandwidthMhz","SBS carrier bandwidth (MHz)",sbsBandwidthMhz); cmd.AddValue("mbsTxPowerDbm","MBS transmit power (dBm)",mbsTxPowerDbm); cmd.AddValue("trafficRef","CP2 traffic reference lambda_max (packets per step)",refs.traffic); cmd.AddValue("rRefMbps","CP2 throughput reference R_ref (Mbps); also the full-load point of the SBS power model",refs.throughputMbps); cmd.AddValue("sinrMinDb","CP2 SINR normalisation lower bound (dB)",refs.sinrMinDb); cmd.AddValue("sinrMaxDb","CP2 SINR normalisation upper bound (dB)",refs.sinrMaxDb); cmd.AddValue("qMax","CP2 SBS buffer limit Q_i^max (packets)",refs.qMax); cmd.Parse(argc,argv);
+ CommandLine cmd; cmd.AddValue("verifyGymSerialization","Compare gym containers against pipe values without TCP",verifyGymSerialization); cmd.AddValue("diagnosticUngatedSleep","Diagnostic-only legacy user-plane sleep behavior",diagnosticUngatedSleep); cmd.AddValue("mbsOffload","Experimental dual-interface MBS NR fallback",mbsOffload); cmd.AddValue("mbsCapacity","MBS admitted outstanding packet limit",mbsCapacity); cmd.AddValue("mbsPacketsPerStep","MBS application send budget per 1 ms",mbsPacketsPerStep); cmd.AddValue("openGymPort","Optional ns3-gym port (0 uses stdio)",openGymPort); cmd.AddValue("numSbs","SBS count",numSbs); cmd.AddValue("uesPerSbs","UEs per SBS",numUesPerSbs); cmd.AddValue("steps","control steps",steps); cmd.AddValue("seed","seed",seed); cmd.AddValue("load","offered load",load); cmd.AddValue("sbsLoads","Optional comma-separated load factor per SBS (overrides load*(0.7+0.1 i))",sbsLoads); cmd.AddValue("diagnosticsPrefix","Optional CSV diagnostic prefix (empty disables)",diagnosticsPrefix); cmd.AddValue("diagnosticMcs0","Diagnostic-only MCS-0 control; requires diagnosticsPrefix",diagnosticMcs0); cmd.AddValue("uesMin","Random layout: minimum UEs per SBS (0 = fixed layout)",uesMin); cmd.AddValue("uesMax","Random layout: maximum UEs per SBS",uesMax); cmd.AddValue("ueDistMin","Random layout: minimum UE-SBS distance (m)",ueDistMin); cmd.AddValue("ueDistMax","Random layout: maximum UE-SBS distance (m)",ueDistMax); cmd.AddValue("ueDistRandom","Fixed UE count, random UE-SBS distance U(ueDistMin, ueDistMax) m",ueDistRandom); cmd.AddValue("ueNearestHome","Random distances: keep each UE nearer to its own SBS than to any other",ueNearestHome); cmd.AddValue("trafficScale","Multiplier of every SBS offered traffic (1 = v9)",trafficScale); cmd.AddValue("ueTrafficRef","Random layout: UEs at which an SBS offers the reference load",ueTrafficRef); cmd.AddValue("indoorShare","Share of O2I (indoor) UE links, 3GPP building penetration loss (0 = all outdoor)",indoorShare); cmd.AddValue("o2iLowLossShare","Share of indoor links with the low-loss building model",o2iLowLossShare); cmd.AddValue("attachSeconds","Attach time before the first step and traffic (s)",attachSeconds); cmd.AddValue("scheduler","NR MAC scheduler: tdma-rr, ofdma-rr or ofdma-pf",scheduler); cmd.AddValue("antennaSide","Antenna array rows = columns of every gNB and UE (ns-3 default 4)",antennaSide); cmd.AddValue("sbsRing","Five-SBS layout: pentagon radius around the MBS (m)",sbsRing); cmd.AddValue("sbsBandwidthMhz","SBS carrier bandwidth (MHz)",sbsBandwidthMhz); cmd.AddValue("mbsTxPowerDbm","MBS transmit power (dBm)",mbsTxPowerDbm); cmd.AddValue("trafficRef","CP2 traffic reference lambda_max (packets per step)",refs.traffic); cmd.AddValue("rRefMbps","CP2 throughput reference R_ref (Mbps); also the full-load point of the SBS power model",refs.throughputMbps); cmd.AddValue("sinrMinDb","CP2 SINR normalisation lower bound (dB)",refs.sinrMinDb); cmd.AddValue("sinrMaxDb","CP2 SINR normalisation upper bound (dB)",refs.sinrMaxDb); cmd.AddValue("qMax","CP2 SBS buffer limit Q_i^max (packets)",refs.qMax); cmd.AddValue("uePositions","Fixed layout CSV (sbs, distance_m, x_m, y_m per UE); empty = generated layout",uePositions); cmd.Parse(argc,argv);
  NS_ABORT_MSG_IF(indoorShare<0||indoorShare>1||o2iLowLossShare<0||o2iLowLossShare>1,"indoorShare and o2iLowLossShare must be in [0, 1]");
  // The MBS also attaches every UE (offloading), so with > 40 UEs in total it exceeds the 40 SRS slots of the default
  // 40 ms SRS periodicity and RRC setup aborts ("could not find RNTI = 0"). 80 ms gives 80 slots per cell.
- if(uesMin>0) Config::SetDefault("ns3::LteEnbRrc::SrsPeriodicity",UintegerValue(80));
+ if(uesMin>0||!uePositions.empty()) Config::SetDefault("ns3::LteEnbRrc::SrsPeriodicity",UintegerValue(80));
  NS_ABORT_MSG_IF(antennaSide==0||antennaSide>8,"antennaSide must be 1..8");
  if(antennaSide!=4) { Config::SetDefault("ns3::UniformPlanarArray::NumRows",UintegerValue(antennaSide)); Config::SetDefault("ns3::UniformPlanarArray::NumColumns",UintegerValue(antennaSide)); }
  if(indoorShare>0) {
@@ -63,11 +68,82 @@ int main(int argc,char** argv) {
  NS_ABORT_MSG_IF(mbsOffload && (!mbsCapacity||!mbsPacketsPerStep),"MBS capacity and budget must be positive");
  NS_ABORT_MSG_IF(diagnosticMcs0&&diagnosticsPrefix.empty(),"MCS-0 control requires diagnosticsPrefix");
  RngSeedManager::SetSeed(seed); RngSeedManager::SetRun(1);
- const bool randomUes=uesMin>0, randomDist=randomUes||ueDistRandom;
- NS_ABORT_MSG_IF(randomUes&&(uesMax<uesMin||ueDistMin<1||ueDistMax<ueDistMin||ueTrafficRef<=0),"invalid random-UE configuration");
+ const bool fixedUes=!uePositions.empty(), randomUes=uesMin>0, randomDist=randomUes||ueDistRandom;
+ NS_ABORT_MSG_IF(fixedUes&&(randomUes||ueDistRandom),"uePositions cannot be combined with a random layout");
+ NS_ABORT_MSG_IF((randomUes||fixedUes)&&ueTrafficRef<=0,"ueTrafficRef must be positive");
+ NS_ABORT_MSG_IF(randomUes&&(uesMax<uesMin||ueDistMin<1||ueDistMax<ueDistMin),"invalid random-UE configuration");
  std::mt19937 layoutRng(seed*2654435761u+12345u); // layout depends only on the simulator seed
  std::vector<uint32_t> ueCounts(numSbs,numUesPerSbs);
  if(randomUes) for(auto& c:ueCounts) c=std::uniform_int_distribution<uint32_t>(uesMin,uesMax)(layoutRng);
+
+ // ---- v19 fixed layout: read the UE positions file ----
+ // One row per UE (columns sbs, distance_m, x_m, y_m), grouped by SBS (SBS1 first).
+ // Every episode uses exactly these positions; the UE count of each SBS is counted from the file.
+ struct FixedUe
+ {
+     uint32_t sbs;   // 1-based SBS number
+     double dist;    // distance to its SBS (m), used as a check
+     double x;       // position (m)
+     double y;
+ };
+ std::vector<FixedUe> fixedLayout;
+
+ auto splitCsv = [](const std::string& line)
+ {
+     std::vector<std::string> fields;
+     std::stringstream ss(line);
+     std::string field;
+     while (std::getline(ss, field, ','))
+     {
+         fields.push_back(field);
+     }
+     return fields;
+ };
+
+ if (fixedUes)
+ {
+     std::ifstream in(uePositions);
+     NS_ABORT_MSG_IF(!in, "cannot open uePositions " << uePositions);
+
+     // Header: find the columns we need by name.
+     std::string line;
+     std::getline(in, line);
+     const std::vector<std::string> head = splitCsv(line);
+     auto column = [&](const std::string& name)
+     {
+         for (size_t k = 0; k < head.size(); k++)
+         {
+             if (head[k] == name) return k;
+         }
+         NS_ABORT_MSG("uePositions has no column " << name);
+         return size_t(0);
+     };
+     const size_t colSbs = column("sbs");
+     const size_t colDist = column("distance_m");
+     const size_t colX = column("x_m");
+     const size_t colY = column("y_m");
+
+     // Rows: one UE each; count the UEs of every SBS.
+     std::fill(ueCounts.begin(), ueCounts.end(), 0);
+     while (std::getline(in, line))
+     {
+         if (line.empty()) continue;
+         const std::vector<std::string> v = splitCsv(line);
+         FixedUe u{uint32_t(std::stoul(v.at(colSbs))), std::stod(v.at(colDist)), std::stod(v.at(colX)), std::stod(v.at(colY))};
+
+         NS_ABORT_MSG_IF(u.sbs < 1 || u.sbs > numSbs, "uePositions: SBS " << u.sbs << " outside 1.." << numSbs);
+         NS_ABORT_MSG_IF(!fixedLayout.empty() && u.sbs < fixedLayout.back().sbs, "uePositions rows must be grouped by SBS");
+         fixedLayout.push_back(u);
+         ++ueCounts[u.sbs - 1];
+     }
+
+     // Every SBS needs at least one UE.
+     for (uint32_t i = 0; i < numSbs; i++)
+     {
+         NS_ABORT_MSG_IF(ueCounts[i] == 0, "uePositions: SBS " << i + 1 << " has no UE");
+     }
+ }
+
  std::vector<uint32_t> ueHome; // UEs grouped by SBS: ueHome[ue] = its SBS
  for(uint32_t i=0;i<numSbs;i++) for(uint32_t k=0;k<ueCounts[i];k++) ueHome.push_back(i);
  const uint32_t numMbs=1,numUes=ueHome.size();
@@ -149,7 +225,14 @@ int main(int argc,char** argv) {
         {
             const uint32_t positionOnRing = ue % 10;
             double radius = 0, x = 0, y = 0;
-            for (uint32_t attempt = 0;; ++attempt)
+            if (fixedUes) // v19: the position from the CSV; the file's distance must match the simulator's SBS position
+            {
+                const FixedUe& u = fixedLayout[ueIndex];
+                x = u.x; y = u.y; radius = std::hypot(x - sbsPosition.x, y - sbsPosition.y);
+                NS_ABORT_MSG_IF(std::abs(radius - u.dist) > 0.5, "uePositions UE " << ueIndex + 1 << ": " << radius
+                                << " m from its SBS, file says " << u.dist << " m (SBS layout differs?)");
+            }
+            for (uint32_t attempt = 0; !fixedUes; ++attempt)
             {
                 NS_ABORT_MSG_IF(attempt == 10000, "no UE position nearer to its own SBS");
                 // Fixed layout: rings at 15 m / 30 m. Random layout: U(ueDistMin, ueDistMax) m, uniform angle.
@@ -418,7 +501,7 @@ int main(int argc,char** argv) {
     {
         std::vector<double> loads;
         if(!sbsLoads.empty()) { std::stringstream ss(sbsLoads); std::string item; while(std::getline(ss,item,',')) loads.push_back(std::stod(item)); }
-        if(randomUes) { // more UEs, more traffic: scale each SBS's load by its UE count
+        if(randomUes||fixedUes) { // more UEs, more traffic: scale each SBS's load by its UE count
             if(loads.empty()) loads.assign(numSbs,load);
             NS_ABORT_MSG_IF(loads.size()!=numSbs,"sbsLoads needs one value per SBS");
             for(uint32_t i=0;i<numSbs;i++) loads[i]*=double(ueCounts[i])/ueTrafficRef;
