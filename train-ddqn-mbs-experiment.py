@@ -1,14 +1,18 @@
 """Bounded training on live ns-3 observations (stdio protocol, no radio replay)."""
-import argparse,csv,importlib.util,json,os,random,select,subprocess,time,signal,math,socket,hashlib
+import argparse,csv,importlib.util,json,os,random,select,subprocess,sys,time,signal,math,socket,hashlib
 from pathlib import Path
 import numpy as np
 import torch
 ROOT=Path(__file__).resolve().parents[2]
 HERE=Path(__file__).resolve().parent
+
+# ---- agent modules ----
+# Registered in sys.modules under their own names so whole agent objects can be pickled
+# into the resume checkpoint (resume.pt) and loaded again after a crash or restart.
 spec=importlib.util.spec_from_file_location('ddqn',HERE/'ddqn-agent.py')
-ddqn=importlib.util.module_from_spec(spec); spec.loader.exec_module(ddqn)
+ddqn=importlib.util.module_from_spec(spec); sys.modules['ddqn']=ddqn; spec.loader.exec_module(ddqn)
 spec=importlib.util.spec_from_file_location('rl_agents',HERE/'rl-agents.py')
-rl=importlib.util.module_from_spec(spec); spec.loader.exec_module(rl)
+rl=importlib.util.module_from_spec(spec); sys.modules['rl_agents']=rl; spec.loader.exec_module(rl)
 DEFAULT_LR=dict(ddqn=ddqn.LEARNING_RATE,ppo=3e-4,qlearning=0.1)
 
 def fedavg(agents,counts,scope='all'):
@@ -88,6 +92,7 @@ def main():
     ap.add_argument('--sbs-bandwidth-mhz',type=float,default=20,help='SBS carrier bandwidth in MHz (v9-v11: 20; v12: 100)')
     ap.add_argument('--ue-dist-random',action='store_true',help='v14: v9 layout with each UE at U(--ue-dist-min, --ue-dist-max) m')
     ap.add_argument('--ue-nearest-home',action='store_true',help='Random distances: keep each UE nearer to its own SBS')
+    ap.add_argument('--ue-positions',type=str,help='v19: fixed layout CSV (sbs, distance_m, x_m, y_m per UE), the same in every episode')
     ap.add_argument('--traffic-scale',type=float,default=1,help='Multiplier of every SBS offered traffic (v9: 1; v14: 0.5)')
     ap.add_argument('--mbs-tx-power-dbm',type=float,default=23,help='MBS transmit power in dBm (up to v12: 23; v13: 43)')
     ap.add_argument('--mbs-packets-per-step',type=int,default=10,help='MBS send budget per 1 ms step, shared by all SBS (up to v16: 10; v17: scaled to the traffic)')
@@ -118,6 +123,11 @@ def main():
     ap.add_argument('--n-step',type=int,default=1,help='DDQN n-step returns (1 = plain one-step DDQN, up to v17); the CP2 reward is unchanged')
     ap.add_argument('--replay-capacity',type=int,default=ddqn.REPLAY_CAPACITY)
     ap.add_argument('--hidden',type=int,nargs=2,default=[64,64])
+    # v19: crash-safe training. --resume continues from <output>/resume.pt (full state, saved every --resume-every
+    # episodes); --checkpoint-every keeps agent-<i>-ep<NNNN>.pt model checkpoints for choosing the tested model later.
+    ap.add_argument('--resume',action='store_true',help='Continue from <output>/resume.pt if it exists (else start fresh in <output>)')
+    ap.add_argument('--resume-every',type=int,default=10,help='Episodes between resume checkpoints (0 = none)')
+    ap.add_argument('--checkpoint-every',type=int,default=0,help='Keep a model checkpoint every N episodes (0 = none)')
     args=ap.parse_args()
     if not 0<=args.explore_active_prob<=1 or args.warmup_active_episodes<0: ap.error('invalid exploration configuration')
     if args.lr is None: args.lr=DEFAULT_LR[args.algo]
@@ -129,7 +139,9 @@ def main():
     if args.agents>args.sbs: ap.error('agents cannot exceed SBSs')
     out=args.output.resolve()
     if not out.is_relative_to(HERE): ap.error('output must be inside FYP bridge')
-    out.mkdir(parents=True,exist_ok=False)
+    out.mkdir(parents=True,exist_ok=args.resume)
+    resume_path=out/'resume.pt'
+    resume=torch.load(resume_path,map_location='cpu',weights_only=False) if args.resume and resume_path.exists() else None
     random.seed(args.seed); np.random.seed(args.seed); torch.manual_seed(args.seed); torch.set_num_threads(1)
     def make_agent():
         if args.algo=='ppo':
@@ -147,16 +159,64 @@ def main():
     cfg=vars(args).copy(); cfg['output']=str(out); cfg.update(traffic_reference_packets=args.traffic_ref,ema_alpha=.3,throughput_reference_mbps=args.r_ref_mbps,max_delay_s=.05,queue_capacity_packets=100,interval_s=.001,transition_power_w=11.7,sinr_normalization=f'CP2: mean linear SINR over SBS UEs -> dB -> clip((dB-gamma_min)/(gamma_max-gamma_min)); gamma_min={args.sinr_min_db:g}, gamma_max={args.sinr_max_db:g} dB measured (CP2 gives none)',sinr_min_db=args.sinr_min_db,sinr_max_db=args.sinr_max_db,mbs_free_capacity='CP2: max(0,C_max-C_used)/C_max per interval; 0 without MBS offload',state_layout='traffic,buffer,sinr,one-hot ACTIVE/SM1/SM2/SM3,dwell,transition,mbs_free',reward_terms='CP2 Table 5: E=(P_active-P)/P_active with P_active=22.7W; R=min(1,Mbps/R_ref); L=drops/max(1,served+drops); D=min(1,mean delay/D_max); C=1 if a transition is initiated',input_dim=ddqn.STATE_DIM,output_dim=4,learning_rate=args.lr,batch_size=args.batch_size,replay_capacity=args.replay_capacity,target_sync=args.target_sync,transport='ns3-gym' if args.transport=='gym' else 'live ns-3 stdio',torch_version=str(torch.__version__),scheduler=args.scheduler)
     (out/'config.json').write_text(json.dumps(cfg,indent=2))
     fields=['episode','step','global_step','agent','action','reward','energy','throughput','loss_component','delay','switching','epsilon','loss','replay_size','optimizer_updates','sinr_db','sinr_samples','delivered_packets','arrivals','drops','waiting','power_w','queue_start','delivered_delay_sum_s','waiting_age_sum_s','transition_s','sbs_buffer','switch_initiated','overflow','expiry']
-    stepfile=(out/'steps.csv').open('w'); writer=csv.DictWriter(stepfile,fieldnames=fields,extrasaction='ignore'); writer.writeheader()
-    aggfile=(out/'fedavg.jsonl').open('w')
-    transitions=(out/'transitions.jsonl').open('w')
     episode_fields=['episode','seed','load','agent','steps','mean_reward','mean_ddqn_loss','epsilon_start','epsilon_end','modeled_energy_j','delivered_packets','throughput_mbps','dropped_packets','packet_loss_fraction','mean_delivered_delay_ms','action_active','action_sm1','action_sm2','action_sm3','optimizer_updates_start','optimizer_updates_end','replay_start','replay_end']
-    episode_file=(out/'episodes.csv').open('w');episode_writer=csv.DictWriter(episode_file,fieldnames=episode_fields,extrasaction='ignore');episode_writer.writeheader()
-    persistence_file=(out/'episode-persistence.jsonl').open('w')
-    previous_end=None
-    global_step=0; summary=[]; started=time.monotonic(); proc=None; gymenv=None; error=None
+    LOGS={'steps':'steps.csv','fedavg':'fedavg.jsonl','transitions':'transitions.jsonl','episodes':'episodes.csv','persistence':'episode-persistence.jsonl'}
+
+    # ---- start fresh, or resume after a crash / restart ----
+    # Fresh: new log files with headers, episode 0.
+    # Resume: agents, counters and random-number state come back from resume.pt, and every log file is cut back to
+    # its length at that checkpoint, so the episodes after it are simply run again (at most --resume-every episodes).
+    if resume is None:
+        logs={k:(out/f).open('w') for k,f in LOGS.items()}
+        start_ep=0
+        global_step=0
+        summary=[]
+        previous_end=None
+    else:
+        agents=resume['agents']
+        initial=resume['initial']
+        start_ep=resume['next_episode']
+        global_step=resume['global_step']
+        summary=resume['summary']
+        previous_end=resume['previous_end']
+        random.setstate(resume['python_rng']); np.random.set_state(resume['numpy_rng']); torch.set_rng_state(resume['torch_rng'])
+        logs={}
+        for k,f in LOGS.items():
+            fh=(out/f).open('r+')
+            fh.truncate(resume['log_bytes'][k])
+            fh.seek(0,os.SEEK_END)
+            logs[k]=fh
+        print(f'resumed from {resume_path}: episode {start_ep}, global step {global_step}',flush=True)
+
+    stepfile=logs['steps']; writer=csv.DictWriter(stepfile,fieldnames=fields,extrasaction='ignore')
+    aggfile=logs['fedavg']
+    transitions=logs['transitions']
+    episode_file=logs['episodes']; episode_writer=csv.DictWriter(episode_file,fieldnames=episode_fields,extrasaction='ignore')
+    persistence_file=logs['persistence']
+    if resume is None:
+        writer.writeheader(); episode_writer.writeheader()
+
+    # ---- checkpoint writers ----
+    # save_resume: everything needed to continue exactly (whole agents incl. replay memory, RNG, log lengths); written
+    # to a temporary file first, then renamed, so a crash while saving never leaves a broken resume.pt.
+    # save_model: the same format as the final agent-<i>.pt (what evaluate-ddqn.py loads), kept for model selection.
+    def save_resume(next_episode):
+        for fh in logs.values(): fh.flush()
+        state=dict(agents=agents,initial=initial,next_episode=next_episode,global_step=global_step,summary=summary,previous_end=previous_end,
+                   python_rng=random.getstate(),numpy_rng=np.random.get_state(),torch_rng=torch.get_rng_state(),
+                   log_bytes={k:fh.tell() for k,fh in logs.items()})
+        torch.save(state,out/'resume.pt.tmp')
+        os.replace(out/'resume.pt.tmp',resume_path)
+
+    def save_model(episode):
+        for i,a in enumerate(agents):
+            torch.save(dict(online=a.online_network.state_dict(),target=a.target_network.state_dict(),optimizer=a.optimizer.state_dict(),
+                            updates=a.training_steps,seed=args.seed,config=cfg,episode=episode,global_step=global_step),
+                       out/f'agent-{i}-ep{episode:04d}.pt')
+
+    started=time.monotonic(); proc=None; gymenv=None; error=None
     try:
-      for ep in range(args.episodes):
+      for ep in range(start_ep,args.episodes):
         progress_start=[agent_progress(a) for a in agents]
         if previous_end is not None and progress_start!=previous_end: raise RuntimeError('agent state reset between episodes')
         episode_load=float(np.random.uniform(.3,2)) if args.load==0 else args.load
@@ -169,6 +229,13 @@ def main():
         if args.ues_min: command += [f'--uesMin={args.ues_min}',f'--uesMax={args.ues_max}',f'--ueDistMin={args.ue_dist_min}',f'--ueDistMax={args.ue_dist_max}',f'--ueTrafficRef={args.ue_traffic_ref}']
         if args.ue_dist_random: command += ['--ueDistRandom=1',f'--ueDistMin={args.ue_dist_min}',f'--ueDistMax={args.ue_dist_max}']
         if args.ue_nearest_home: command.append('--ueNearestHome=1')
+
+        # v19 fixed layout: the same UE positions every episode; traffic per SBS grows with its UE count.
+        if args.ue_positions:
+            command.append(f'--uePositions={Path(args.ue_positions).resolve()}')
+            command.append(f'--ueTrafficRef={args.ue_traffic_ref}')
+            command.append('--attachSeconds=1.0')
+
         if args.traffic_scale != 1: command.append(f'--trafficScale={args.traffic_scale:g}')
         if args.indoor_share: command += [f'--indoorShare={args.indoor_share}',f'--o2iLowLossShare={args.o2i_low_loss_share}']
         command += [f'--{k}={v}' for k, v, d in [('trafficRef',args.traffic_ref,15),('rRefMbps',args.r_ref_mbps,75),('sinrMinDb',args.sinr_min_db,40),('sinrMaxDb',args.sinr_max_db,80)] if v != d]
@@ -258,6 +325,14 @@ def main():
           for i,a in enumerate(agents):
             episode_writer.writerow(dict(episode=ep,seed=args.seed+ep,load=episode_load,agent=i,steps=step+1,mean_reward=float(rewards[i]/(step+1)),mean_ddqn_loss=float(np.mean(agent_losses[i])) if agent_losses[i] else '',epsilon_start=epsilon_start[i],epsilon_end=a.epsilon,modeled_energy_j=float(energy[i]),delivered_packets=int(delivered[i]),throughput_mbps=float(delivered[i])*1200*8/((step+1)*.001)/1e6,dropped_packets=int(drops[i]),packet_loss_fraction=float(drops[i])/max(1,int(arrivals[i])),mean_delivered_delay_ms=float(delay_sum[i])/max(1,int(delivered[i]))*1000,action_active=int(action_counts[i,0]),action_sm1=int(action_counts[i,1]),action_sm2=int(action_counts[i,2]),action_sm3=int(action_counts[i,3]),optimizer_updates_start=progress_start[i]['updates'],optimizer_updates_end=a.training_steps,replay_start=progress_start[i]['replay_size'],replay_end=len(a.replay_buffer)))
           episode_file.flush();stepfile.flush();transitions.flush()
+
+          # ---- end of episode: model checkpoint (kept) and resume checkpoint (overwritten) ----
+          # Episode numbers count finished episodes: ep0050 = the model after 50 episodes.
+          # No resume checkpoint after the last episode; the final agent-<i>.pt files cover that.
+          if args.checkpoint_every and (ep+1)%args.checkpoint_every==0:
+            save_model(ep+1)
+          if args.resume_every and (ep+1)%args.resume_every==0 and ep+1<args.episodes:
+            save_resume(ep+1)
     except BaseException as exc:
       error=repr(exc)
       raise
@@ -273,6 +348,10 @@ def main():
         path=out/f'agent-{i}.pt'; delta=float((torch.cat([p.detach().flatten() for p in a.online_network.parameters()])-initial[i]).abs().sum())
         torch.save(dict(online=a.online_network.state_dict(),target=a.target_network.state_dict(),optimizer=a.optimizer.state_dict(),updates=a.training_steps,seed=args.seed,config=cfg,replay=list(a.replay_buffer.buffer),epsilon=a.epsilon,global_step=global_step,python_rng=random.getstate(),numpy_rng=np.random.get_state(),torch_rng=torch.get_rng_state()),path)
         evidence.append(dict(agent=i,optimizer_updates=a.training_steps,replay_size=len(a.replay_buffer),replay_samples=a.training_steps*a.batch_size,parameter_l1_change=delta,checkpoint=str(path)))
-      result=dict(status='PASS' if error is None and len(summary)==args.episodes and all(a.training_steps>0 for a in agents) else 'PARTIAL',error=error,backend=args.backend,global_steps=global_step,episodes=summary,agents=evidence,wall_seconds=time.monotonic()-started)
+      result=dict(status='PASS' if error is None and len(summary)==args.episodes and all(a.training_steps>0 for a in agents) else 'PARTIAL',error=error,backend=args.backend,global_steps=global_step,episodes=summary,agents=evidence,wall_seconds=time.monotonic()-started,resumed_from_episode=start_ep if resume else None)
       (out/'summary.json').write_text(json.dumps(result,indent=2)); stepfile.close(); aggfile.close(); transitions.close();episode_file.close();persistence_file.close(); print(json.dumps(result,indent=2))
+
+      # A finished run no longer needs its resume checkpoint (large: it holds the replay memory).
+      if result['status']=='PASS' and resume_path.exists():
+        resume_path.unlink()
 if __name__=='__main__': main()
