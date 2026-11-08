@@ -118,6 +118,16 @@ PRESETS = {
         weights=['1', '2', '3', '2', '0.2'],
         seeds=['13', '10013', '20013'], val_loads=['0.1', '0.3', '0.7', '1', '1.5'], select=['0.1', '0.3', '0.7', '1'], robust='1.5',
         tau=0.05, robust_margin=0.05, rule='reward-every-seed-every-load'),
+
+    # v19ppo (run with --env v19 --algos ppo): PPO check after the v19 grid, where every PPO setting over-slept
+    # (one seed in three dropped ~42% at load 0.7). The slower learning rate 0.0003 over-slept less than 0.001,
+    # so this tries 0.0001 with the best rollout/entropy. Everything else = preset v19.
+    'v19ppo': dict(
+        grids={'ppo': {'lr': ['0.0001'], 'rollout': ['512'], 'entropy': ['0.001']}},
+        fixed={'ppo': {'gamma': '0.99'}},
+        weights=['1', '2', '3', '2', '0.2'],
+        seeds=['13', '10013', '20013'], val_loads=['0.1', '0.3', '0.7', '1', '1.5'], select=['0.1', '0.3', '0.7', '1'], robust='1.5',
+        tau=0.05, robust_margin=0.05, rule='reward-every-seed-every-load'),
 }
 # Grid name -> trainer option ('w_loss' becomes the third reward weight).
 FLAG = {'lr': '--lr', 'alpha': '--lr', 'gamma': '--gamma', 'epsilon_horizon': '--epsilon-horizon', 'target_sync': '--target-sync',

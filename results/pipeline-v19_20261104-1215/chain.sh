@@ -47,20 +47,20 @@ step training $PY run-final-experiment.py $COMMONF --checkpoint-every 50 --train
 
 # ---- 3. choose the tested checkpoint of every run ----
 # Validation seed 90000, loads 0.3/0.7/1.0, 2 episodes; checkpoints from episode 200; rule as above.
-step selection $PY select-checkpoint.py --final-dir $F --env v19 --parallel 24
+step selection $PY select-checkpoint.py --final-dir $F --env v19 --parallel 16
 
 
 # ---- 4. test seeds: 150 random-load seeds, then 150 seeds at each fixed load ----
 # Chosen models (selected/) and always ACTIVE on the same 150 unseen traffic patterns.
-step test-random $PY run-test-seeds.py --env v19 --final-dir $F --models selected --n 150 --output results/test-seeds-v19_$TS --parallel 24
+step test-random $PY run-test-seeds.py --env v19 --final-dir $F --models selected --n 150 --output results/test-seeds-v19_$TS --parallel 16
 for L in 0.3 0.5 1.0; do
   step test-load$L $PY run-test-seeds.py --env v19 --final-dir $F --models selected --n 150 --low $L --high $L \
-       --output results/test-seeds-v19-load${L}_$TS --parallel 24
+       --output results/test-seeds-v19-load${L}_$TS --parallel 16
 done
 
 
 # ---- 5. CP2 fixed loads 0.1-2.0 and the Milan week, chosen models ----
 # run-final-experiment.py skips the finished training and evaluates the selected models, then verification and plots.
-step milan $PY run-final-experiment.py $COMMONF --models selected --trace traces/milan-week.csv --parallel 24
+step milan $PY run-final-experiment.py $COMMONF --models selected --trace traces/milan-week.csv --parallel 16
 
 say "CHAIN DONE (v19)"
