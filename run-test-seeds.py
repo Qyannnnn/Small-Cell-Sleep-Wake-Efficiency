@@ -9,7 +9,7 @@ or the earlier tests (90000.., 95000..).
 Usage: python3 run-test-seeds.py --final-dir results/final-v9-wl3_<time> [--n 150] [--low 0.1 --high 1.0]
 Output: <output>/evaluation/<method>-seed<s>/, csv/test_seed_metrics.csv (one row per model and test seed),
 csv/test_seed_summary.csv, graphs/21_test_seed_*.png, summary.txt"""
-import argparse, csv, importlib.util, json, shutil, statistics as st, subprocess, sys, time
+import argparse, csv, importlib.util, json, shutil, statistics as st, subprocess, sys, time, warnings
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
@@ -35,6 +35,7 @@ ap.add_argument('--plots-only', action='store_true')
 ap.add_argument('--env', default='v9', choices=list(envs.ENVS), help='Network set-up of the final run (envs.py)')
 ap.add_argument('--models', default='training',
                 help='Folder under --final-dir whose <method>-seed<s>/agent-<i>.pt are tested (v19: selected = the chosen checkpoints)')
+ap.add_argument('--sample-actions', action='store_true', help='PPO only: sample actions instead of argmax (evaluate-ddqn.py)')
 args = ap.parse_args()
 COMMON = envs.ENVS[args.env]['args']
 NSBS = envs.ENVS[args.env]['sbs']
@@ -88,7 +89,7 @@ def evaluate(job):
         return f'{name} already done'
     set_aside(out)
     cmd = [PY, 'run-all-active-baseline.py', *COMMON, '--fixed-action', '0'] if method == 'always-active' else \
-          [PY, 'evaluate-ddqn.py', *COMMON, '--checkpoint-dir', str(ckpt)]
+          [PY, 'evaluate-ddqn.py', *COMMON, '--checkpoint-dir', str(ckpt)] + (['--sample-actions'] if args.sample_actions else [])
     t0 = time.time()
     with open(str(out) + '.stdout', 'w') as f:
         rc = subprocess.run(cmd + ['--trace', str(TEST), '--seed', str(args.base), '--load', '1', '--max-wall-seconds', '86400',
@@ -118,7 +119,7 @@ with open(OUT / 'csv' / 'test_seed_metrics.csv', 'w', newline='') as f:
 
 # (key, axis label with unit, decimals, short title); reward_w = reward with the run's own weights (v19: 1, 2, 3, 2, 0.2)
 METRICS = [('sinr_db', 'SINR (dB)', 1, 'SINR while serving'), ('sbs_power_w', 'SBS power (W)', 2, 'SBS power'),
-           ('ee_network_mbit_per_j', 'Network energy efficiency (Mbit/J)', 2, 'Network energy efficiency (SBS + MBS)'),
+           ('ee_network_mbit_per_j', 'Network EE (Mbit/J)', 2, 'Network EE (assumed MBS power)'),
            ('ee_mbit_per_j', 'SBS energy efficiency (Mbit/J)', 2, 'SBS energy efficiency'),
            ('drop_pct', 'Packet drop (%)', 2, 'Packet drop'), ('reward_w', 'Reward (per SBS per step)', 3, 'Reward'),
            ('delay_ms', 'Delay (ms)', 1, 'Delay'), ('throughput_mbps_per_sbs', 'Throughput (Mbps per SBS)', 2, 'Throughput'),
@@ -149,7 +150,7 @@ for m in pem.LABEL:
     txt.append(f"{m:14s} saving {line['energy_saving_pct']:5.1f} ± {line['energy_saving_pct_sd_test']:4.1f}%  "
                f"drop {line['drop_pct']:4.2f} ± {line['drop_pct_sd_test']:4.2f}% (sd over training seeds {line['drop_pct_sd_train']:.2f}; "
                f"worst single model and test seed {line['drop_pct_worst']:.1f}%; test seeds with mean drop > 5%: {line['test_seeds_mean_drop_over_5pct']})  "
-               f"SINR {line['sinr_db']:.1f} ± {line['sinr_db_sd_test']:.1f} dB  network EE {line['ee_network_mbit_per_j']:.2f} Mbit/J  "
+               f"SINR {line['sinr_db']:.1f} ± {line['sinr_db_sd_test']:.1f} dB  network EE (assumed MBS power) {line['ee_network_mbit_per_j']:.2f} Mbit/J  "
                f"SBS EE {line['ee_mbit_per_j']:.2f} Mbit/J  reward {line['reward_w']:.3f} ± {line['reward_w_sd_test']:.3f}")
 with open(OUT / 'csv' / 'test_seed_summary.csv', 'w', newline='') as f:
     w = csv.DictWriter(f, fieldnames=list(summary[0])); w.writeheader(); w.writerows(summary)
@@ -171,27 +172,35 @@ def limits(ax, k):
             ax.text(1.0, yv, f' {lab}', color='red', va='center', fontsize=8, transform=ax.get_yaxis_transform())
 
 
-def series(m, k):
-    """Test seeds 1..N and, for each, the value averaged over the 5 trained models of method m."""
+def series(m, k, per_model=False):
+    """Test seeds 1..N and, for each, the value averaged over the 5 trained models of method m.
+    With per_model=True also the values of each model (rows = models), for the band."""
     seeds = sorted({s for t in by[m].values() for s in t})
     ts = sorted(by[m])
-    return ts, np.array([np.nanmean([float(by[m][t][s][k]) for s in seeds]) for t in ts])
+    v = np.array([[float(by[m][t][s][k]) for s in seeds] for t in ts])
+    with np.errstate(all='ignore'), warnings.catch_warnings():
+        warnings.simplefilter('ignore', RuntimeWarning)
+        mean = np.nanmean(v, 1)
+    return (ts, mean, v.T) if per_model else (ts, mean)
 
 
 for k, ylabel, dec, title in METRICS:
 
     # ---- 21: value per test seed ----
     # x = test seed (1..N, each one unseen traffic pattern); one dot per test seed = mean of the 5 trained models.
-    # Faint line = real value per test seed; bold = Gaussian-smoothed (sigma 5 test seeds, user asked 8 Nov: raw too hard
-    # to read). Neighbouring test seeds are unrelated, so the bold line shows each method's average level, not a trend.
+    # v9 look (user chose it, 8 Nov): bold = mean of the 5 trained models, centred 11-test-seed moving average;
+    # band = lowest to highest model after the same average on each model's own curve.
+    # Neighbouring test seeds are unrelated, so the bold line shows each method's average level, not a trend.
+    # Always ACTIVE = dashed dark grey line, no band (one run).
     fig, ax = plt.subplots(figsize=(11, 4.8))
     for m in pem.LABEL:
         if m not in by:
             continue
-        ts, y = series(m, k)
+        ts, y, models = series(m, k, per_model=True)
         aa = m == 'always-active'
-        ax.plot(ts, y, marker='o', ms=2, lw=.5, alpha=.2, color=pem.COLOR[m])
-        ax.plot(ts, pem.smooth(y, 5), lw=2, ls='--' if aa else '-', color='#333333' if aa else pem.COLOR[m], label=pem.LABEL[m])
+        if not aa and len(models) > 1:
+            pem.band(ax, ts, models, 11, pem.COLOR[m], centered=True)
+        ax.plot(ts, pem.smooth(y, 11, centered=True), lw=1.8, ls='--' if aa else '-', color='#333333' if aa else pem.COLOR[m], label=pem.LABEL[m])
     limits(ax, k)
     ax.set_xlabel('Test seed')
     ax.set_ylabel(ylabel)

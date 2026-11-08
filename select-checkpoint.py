@@ -48,13 +48,21 @@ ap.add_argument('--seed', default='90000')
 ap.add_argument('--min-episode', type=int, default=200)
 ap.add_argument('--drop-limit', type=float, default=5.0, help='QoS limit on the drop at every validation load (%%)')
 ap.add_argument('--parallel', type=int, default=24)
+
+# PPO sampled-action check (8 Nov): select again with sampled PPO actions, only some runs, into a separate folder
+# so the original (greedy) selection in --final-dir is never overwritten.
+ap.add_argument('--sample-actions', action='store_true', help='PPO only: sample actions instead of argmax (evaluate-ddqn.py)')
+ap.add_argument('--only', default='', help='Only runs whose name starts with this, e.g. fed-ppo')
+ap.add_argument('--out', type=Path, help='Folder for validation/, selected/, csv/ and the tables (default: --final-dir)')
 args = ap.parse_args()
 
 FIN = args.final_dir.resolve()
+OUT = (args.out or args.final_dir).resolve()
+OUT.mkdir(parents=True, exist_ok=True)
 COMMON = envs.ENVS[args.env]['args']
-VAL = FIN / 'validation'
-SEL = FIN / 'selected'
-log = open(FIN / 'checkpoint_selection.log', 'a')
+VAL = OUT / 'validation'
+SEL = OUT / 'selected'
+log = open(OUT / 'checkpoint_selection.log', 'a')
 
 
 def say(msg):
@@ -72,7 +80,7 @@ def finished(d):
 # ---- 1. find the runs and their checkpoints ----
 # A run = one training folder with summary.json PASS. Its checkpoints are the agent-0-ep<NNNN>.pt files;
 # each checkpoint gets a folder validation/<run>/ep<NNNN>/models/ with agent-<i>.pt links (what evaluate-ddqn.py reads).
-runs = [p for p in sorted((FIN / 'training').glob('*-seed*')) if p.is_dir() and finished(p)]
+runs = [p for p in sorted((FIN / 'training').glob('*-seed*')) if p.is_dir() and finished(p) and p.name.startswith(args.only)]
 checkpoints = {}  # run name -> list of episodes
 for run in runs:
     eps = sorted(int(m.group(1)) for f in run.glob('agent-0-ep*.pt') for m in [re.match(r'agent-0-ep(\d+)\.pt$', f.name)] if m)
@@ -103,6 +111,8 @@ def validate(job):
         shutil.move(str(out), str(dst))
     cmd = [PY, 'evaluate-ddqn.py', *COMMON, '--checkpoint-dir', str(VAL / run / f'ep{e:04d}' / 'models'),
            '--episodes', args.episodes, '--load', load, '--seed', args.seed, '--max-wall-seconds', '86400', '--output', str(out)]
+    if args.sample_actions:
+        cmd.append('--sample-actions')
     with open(str(out) + '.stdout', 'w') as f:
         rc = subprocess.run(cmd, cwd=HERE, stdout=f, stderr=subprocess.STDOUT).returncode
     return f'{run} ep{e} load {load} exit={rc}' if rc else None
@@ -143,8 +153,8 @@ for run, eps in checkpoints.items():
         row['feasible'] = row['worst_drop_pct'] <= args.drop_limit
         table.append(row)
 
-(FIN / 'csv').mkdir(exist_ok=True)
-with open(FIN / 'csv' / 'checkpoint_validation.csv', 'w', newline='') as f:
+(OUT / 'csv').mkdir(exist_ok=True)
+with open(OUT / 'csv' / 'checkpoint_validation.csv', 'w', newline='') as f:
     w = csv.DictWriter(f, fieldnames=list(table[0]))
     w.writeheader()
     w.writerows(table)
@@ -154,7 +164,7 @@ with open(FIN / 'csv' / 'checkpoint_validation.csv', 'w', newline='') as f:
 # Highest reward among feasible checkpoints; if none is feasible, the lowest worst-load drop. The chosen
 # agent-<i>-ep<NNNN>.pt files are copied to selected/<run>/agent-<i>.pt with a summary.json that says why.
 txt = [f'Checkpoint selection: validation seed {args.seed}, loads {", ".join(args.loads)}, {args.episodes} episodes each; '
-       f'checkpoints from episode {args.min_episode}.',
+       f'checkpoints from episode {args.min_episode}.' + (' PPO actions SAMPLED (not argmax).' if args.sample_actions else ''),
        f'Rule: feasible = drop <= {args.drop_limit:g}% at every load; chosen = highest validation reward among feasible '
        f'(else lowest worst-load drop).', '']
 for run in checkpoints:
@@ -181,8 +191,8 @@ for run in checkpoints:
         shutil.copy2(src, dst / src.name.replace(f"-ep{pick['episode']:04d}", ''))
     (dst / 'summary.json').write_text(json.dumps(dict(status='PASS', chosen_episode=pick['episode'], rule=why,
                                                       validation_seed=args.seed, loads=args.loads, drop_limit_pct=args.drop_limit,
-                                                      chosen=pick, candidates=mine), indent=2))
+                                                      sample_actions=args.sample_actions, chosen=pick, candidates=mine), indent=2))
 
-(FIN / 'checkpoint_selection.txt').write_text('\n'.join(txt) + '\n')
+(OUT / 'checkpoint_selection.txt').write_text('\n'.join(txt) + '\n')
 print('\n'.join(txt))
 say(f'SELECTION DONE: {len(list(SEL.glob("*-seed*")))} runs -> {SEL}')

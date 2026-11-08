@@ -11,7 +11,7 @@ line runs the same loads and traffic, which makes the agent-vs-baseline gap the 
 
 Usage: python3 plot-episode-metrics.py --final-dir results/final-v9-wl3_<time> [--baseline-dir results/training-baseline_<time>]
 Writes <final-dir>/csv/training_episode_metrics.csv and <final-dir>/graphs/20_episode_*.png"""
-import argparse, csv, io, json, subprocess
+import argparse, csv, io, json, subprocess, warnings
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -19,7 +19,6 @@ import numpy as np
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
-from scipy.ndimage import gaussian_filter1d
 
 W ={'E': 1, 'R': 1, 'L': 3, 'D': 1, 'C': 0.2}  # CP2 weights (training reward of the w_L 3 runs); v19 reads them from config.json
 LABEL = {'fed-ddqn': 'Federated DDQN', 'fed-ppo': 'Federated PPO', 'fed-qlearning': 'Federated Q-learning',
@@ -116,19 +115,35 @@ def per_episode(job):
     return rows
 
 
-# ---- smoothing (supervisor: gaussian_filter1d) ----
-# Real values are drawn faint; the smoothed line on top shows the trend clearly.
-# NaN episodes (e.g. no SINR when every SBS slept) are skipped by weighting, so they don't pull the line to 0.
-SIGMA = 8  # episodes (about as smooth as the old 25-episode moving average)
+# ---- smoothing: the v9 moving average (user chose it over the Gaussian filter, 8 Nov) ----
+# Training: trailing 25-episode moving average = mean of this episode and the 24 before it, exactly as v9.
+# Milan and test seeds use a centred window instead, so the daily peaks are not shifted later in time.
+# NaN episodes (e.g. no SINR when every SBS slept) are skipped, so they don't pull the line to 0.
+WINDOW = 25  # episodes
 
 
-def smooth(y, sigma=SIGMA):
+def smooth(y, window=WINDOW, centered=False):
     y = np.asarray(y, float)
     ok = ~np.isnan(y)
-    num = gaussian_filter1d(np.where(ok, y, 0.0), sigma, mode='nearest')
-    den = gaussian_filter1d(ok.astype(float), sigma, mode='nearest')
+    cs = np.concatenate([[0.0], np.cumsum(np.where(ok, y, 0.0))])
+    cn = np.concatenate([[0], np.cumsum(ok)])
+    i = np.arange(len(y))
+    if centered:
+        lo, hi = np.maximum(0, i - window // 2), np.minimum(len(y), i + window - window // 2)
+    else:
+        lo, hi = np.maximum(0, i - window + 1), i + 1
+    n = cn[hi] - cn[lo]
     with np.errstate(invalid='ignore', divide='ignore'):
-        return np.where(den > 1e-6, num / den, np.nan)
+        return np.where(n > 0, (cs[hi] - cs[lo]) / n, np.nan)
+
+
+# ---- band: how far the seeds / models differ (v9 style) ----
+# Each row of arr (one seed or model) is smoothed first; the band goes from the lowest to the highest smoothed curve.
+def band(ax, x, arr, window, color, zorder=1, centered=False):
+    sm = np.array([smooth(r, window, centered) for r in arr])
+    with np.errstate(all='ignore'), warnings.catch_warnings():
+        warnings.simplefilter('ignore', RuntimeWarning)
+        ax.fill_between(x, np.nanmin(sm, 0), np.nanmax(sm, 0), color=color, alpha=.2, lw=0, zorder=zorder)
 
 
 def figure(data, key, ylabel, title, fname, out, pct_of_baseline=False, hlines=()):
@@ -158,16 +173,15 @@ def figure(data, key, ylabel, title, fname, out, pct_of_baseline=False, hlines=(
         y = np.nanmean(arr, axis=0)
         z = 1 if m == 'always-active' else 2
 
-        # Old v9 look (user liked it, 8 Nov): faint line = each episode (mean of seeds), band = range over the
-        # seeds (smoothed the same way), bold = smoothed trend. Always ACTIVE = dashed dark grey line.
+        # v9 look (user chose it, 8 Nov): bold = mean of the seeds, 25-episode moving average; band = lowest to
+        # highest seed after the same moving average on each seed's own curve. No faint raw line (too messy).
+        # Always ACTIVE = dashed dark grey line.
         if m == 'always-active':
             ax.plot(x, smooth(y), lw=2, ls='--', color='#333333', label=LABEL[m], zorder=z + 2)
             continue
-        ax.plot(x, y, lw=.6, alpha=.25, color=COLOR[m], zorder=z)
         if len(raws) > 1:
-            with np.errstate(all='ignore'):
-                ax.fill_between(x, smooth(np.nanmin(arr, 0)), smooth(np.nanmax(arr, 0)), color=COLOR[m], alpha=.10, lw=0, zorder=z)
-        ax.plot(x, smooth(y), lw=2, color=COLOR[m], label=LABEL[m], zorder=z + 2)
+            band(ax, x, arr, WINDOW, COLOR[m], z)
+        ax.plot(x, smooth(y), lw=1.8, color=COLOR[m], label=LABEL[m], zorder=z + 2)
 
         # the tested checkpoint (model selection), if given with --mark
         if m in MARK and MARK[m] < n:
@@ -221,7 +235,8 @@ if __name__ == '__main__':
     made = []
     # ---- graph list (short titles, units in brackets) ----
     # Reward terms are the raw terms (0..1, before weighting); the total reward uses the run's own weights.
-    # Energy efficiency: network = SBS + MBS energy (main), SBS only = second graph.
+    # Energy efficiency: SBS only = main (CP2 gives SBS power only); network EE uses the placeholder MBS power
+    # (= the SBS model, not in CP2), so it is an extra marked "assumed MBS power" (user decision 8 Nov 2026).
     for k, name, title in [('E', 'energy', 'Reward term E (energy)'), ('R', 'throughput', 'Reward term R (throughput)'),
                            ('L', 'packet_loss', 'Reward term L (packet loss)'), ('D', 'delay', 'Reward term D (delay)'),
                            ('C', 'switching', 'Reward term C (switching)')]:
@@ -229,11 +244,11 @@ if __name__ == '__main__':
     made.append(figure(data, 'reward_w', 'Reward (per SBS per step)', 'Total reward', '20_episode_reward.png', G))
     made.append(figure(data, 'drop_pct', 'Packet drop (%)', 'Packet drop', '20_episode_packet_drop.png', G,
                        hlines=[(5, 'QoS limit 5%')]))
-    made.append(figure(data, 'ee_network_mbit_per_j', 'Network energy efficiency (Mbit/J)', 'Network energy efficiency (SBS + MBS)',
-                       '20_episode_energy_efficiency_network.png', G))
-    made.append(figure(data, 'ee_mbit_per_j', 'SBS energy efficiency (Mbit/J)', 'SBS energy efficiency', '20_episode_energy_efficiency.png', G))
-    made.append(figure(data, 'ee_network_mbit_per_j', 'Network energy efficiency (% of always ACTIVE)', 'Network energy efficiency vs always ACTIVE',
+    made.append(figure(data, 'ee_mbit_per_j', 'SBS EE (Mbit/J)', 'SBS energy efficiency', '20_episode_energy_efficiency.png', G))
+    made.append(figure(data, 'ee_mbit_per_j', 'SBS EE (% of always ACTIVE)', 'SBS energy efficiency vs always ACTIVE',
                        '20_episode_energy_efficiency_pct.png', G, pct_of_baseline=True))
+    made.append(figure(data, 'ee_network_mbit_per_j', 'Network EE (Mbit/J)', 'Network EE (assumed MBS power)',
+                       '20_episode_energy_efficiency_network.png', G))
     made.append(figure(data, 'sbs_power_w', 'SBS energy use (% of always ACTIVE)', 'SBS energy use vs always ACTIVE',
                        '20_episode_energy_use_pct.png', G, pct_of_baseline=True))
     made.append(figure(data, 'sinr_db', 'SINR (dB)', 'SINR while serving', '20_episode_sinr.png', G, hlines=SINR_LEVELS))

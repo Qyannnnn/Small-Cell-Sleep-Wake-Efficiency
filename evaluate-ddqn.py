@@ -99,6 +99,11 @@ def main():
     ap.add_argument('--checkpoint-dir', type=str, required=True)
     ap.add_argument('--trace',type=Path,help='Real-traffic CSV (prepare-milan.py): one episode per row with per-SBS loads sbs0..sbsN')
     ap.add_argument('--trace-rows',default='',help='Optional row range start:end of the trace')
+
+    # PPO test mode (v19 PPO check, 8 Nov): PPO is a stochastic policy, so it can be tested by SAMPLING its action
+    # probabilities (as in training) instead of always taking the most likely action. Only affects PPO agents;
+    # DDQN and Q-learning stay greedy. Sampling uses the --seed RNG, so a run is reproducible.
+    ap.add_argument('--sample-actions',action='store_true',help='PPO only: sample actions from the policy instead of argmax')
     args=ap.parse_args()
     trace=None
     if args.trace:
@@ -207,7 +212,7 @@ def main():
             actions=[0]*args.sbs
             for i,a in enumerate(agents):
               a.epsilon=0.0
-              actions[i]=a.select_action(states[i],masks[i],explore=False)
+              actions[i]=a.select_action(states[i],masks[i],explore=args.sample_actions and isinstance(a,rl.PPOAgent))
             if gymenv:
               signal.alarm(math.ceil(args.timeout));data,_,done,info=gymenv.step(actions);signal.alarm(0)
               nxt=gym_snapshot(data,info)

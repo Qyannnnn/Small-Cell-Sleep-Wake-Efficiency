@@ -19,7 +19,6 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import numpy as np
-from scipy.ndimage import gaussian_filter1d
 
 ROOT = Path(sys.argv[1]).resolve()
 CSV, GRAPHS = ROOT / 'csv', ROOT / 'graphs'
@@ -32,10 +31,12 @@ try:  # number of SBSs of this run's network set-up (envs.py), recorded in exper
 except (OSError, ValueError):
     N_SBS = 7
 # Short legend names (user graph rule, 4 Nov 2026): no long descriptions in legends.
-LABEL = {'fed-ddqn': 'Federated DDQN', 'fed-ppo': 'Federated PPO', 'fed-qlearning': 'Federated Q-learning',
+# 'fed-ppo-sampled' = the same PPO models tested with sampled actions (run-ppo-sampled.py, 8 Nov 2026).
+LABEL = {'fed-ddqn': 'Federated DDQN', 'fed-ppo': 'Federated PPO', 'fed-ppo-sampled': 'Federated PPO (sampled)',
+         'fed-qlearning': 'Federated Q-learning',
          'ind-ddqn': 'Independent DDQN', 'ind-ppo': 'Independent PPO', 'ind-qlearning': 'Independent Q-learning',
          'federated': 'Federated DDQN (FedAvg)', 'independent': 'Independent DDQN', 'always-active': 'Always ACTIVE'}
-COLOR = {'fed-ddqn': '#1f77b4', 'fed-ppo': '#2ca02c', 'fed-qlearning': '#9467bd', 'ind-ddqn': '#ff7f0e',
+COLOR = {'fed-ddqn': '#1f77b4', 'fed-ppo': '#2ca02c', 'fed-ppo-sampled': '#17becf', 'fed-qlearning': '#9467bd', 'ind-ddqn': '#ff7f0e',
          'ind-ppo': '#98df8a', 'ind-qlearning': '#c5b0d5', 'federated': '#1f77b4', 'independent': '#ff7f0e', 'always-active': '#555555'}
 ORDER = list(LABEL)
 MODES = ['ACTIVE', 'SM1', 'SM2', 'SM3']
@@ -174,15 +175,16 @@ def metric_plot(fname, key, ylabel, title, scale=1.0, hline=None, methods_=None,
 
 
 # ---- graphs against the fixed loads ----
-# Network EE (SBS + MBS energy) is the main EE graph; SBS-only EE is kept as 04b.
+# SBS EE is the main EE graph (user decision 8 Nov 2026, option A): CP2 defines SBS power only and gives NO MBS power;
+# the simulator's MBS power reuses the SBS model as a placeholder, so network power/EE are extras marked "assumed MBS power".
 # SINR is shown against load here (fixed-load runs); the per-episode SINR graph is in plot-episode-metrics.py.
 if summary:
     metric_plot('01_sinr_vs_load.png', 'sinr_mean_db', 'SINR (dB)', 'SINR', bands=True)
     metric_plot('02_power_consumption_vs_load.png', 'sbs_power_w', 'Power per SBS (W)', 'SBS power')
-    metric_plot('02b_network_power_vs_load.png', 'network_power_w', 'Network power (W)', f'Network power ({N_SBS} SBS + MBS)')
-    metric_plot('04_energy_efficiency_vs_load.png', 'ee_network_bit_per_j', 'Network EE (Mbit/J)', 'Network energy efficiency',
-                scale=1e-6)
-    metric_plot('04b_energy_efficiency_sbs_vs_load.png', 'ee_sbs_bit_per_j', 'SBS EE (Mbit/J)', 'SBS energy efficiency', scale=1e-6)
+    metric_plot('02b_network_power_vs_load.png', 'network_power_w', 'Network power (W)', 'Network power (assumed MBS power)')
+    metric_plot('04_energy_efficiency_vs_load.png', 'ee_sbs_bit_per_j', 'SBS EE (Mbit/J)', 'SBS energy efficiency', scale=1e-6)
+    metric_plot('04b_energy_efficiency_network_vs_load.png', 'ee_network_bit_per_j', 'Network EE (Mbit/J)',
+                'Network EE (assumed MBS power)', scale=1e-6)
     metric_plot('05_energy_saving_vs_load.png', 'sbs_energy_saving_pct', 'Energy saving (%)',
                 'Energy saving vs Always ACTIVE', methods_=[m for m in methods if m != 'always-active'])
     metric_plot('06_throughput_vs_load.png', 'throughput_mbps_per_sbs', 'Throughput per SBS (Mbps)', 'Throughput')
@@ -235,8 +237,14 @@ if sinr_rows:
     fig.tight_layout(); fig.savefig(GRAPHS / '01b_sinr_cdf.png', dpi=150); plt.close(fig)
 
 # ---------------- training / convergence ----------------
-# Real per-episode values only (user graph rule: no moving average). One dot per episode = mean over seeds.
-# The fuller training graphs (reward terms, EE, SINR per episode, chosen checkpoint) are made by plot-episode-metrics.py.
+# v9 look (user chose it again, 8 Nov 2026): 25-episode trailing moving average per seed, bold = mean of the seeds,
+# band = range of the seeds. The fuller training graphs (reward terms, EE, SINR per episode, chosen checkpoint)
+# are made by plot-episode-metrics.py in the same style.
+def moving(xs, w):
+    """v9 moving average: mean of this value and the w-1 before it."""
+    return [st.mean(xs[max(0, i - w + 1):i + 1]) for i in range(len(xs))]
+
+
 train_rows, curves = [], defaultdict(dict)
 for d in sorted((ROOT / 'training').glob('*-seed*')):
     if not (d / 'episodes.csv').exists():
@@ -266,10 +274,12 @@ if curves:
         n = min(len(v[0]) for v in seeds.values())
         raw = np.array([v[1][:n] for v in seeds.values()])
         x = seeds[next(iter(seeds))][0][:n]
-        # Faint dots = real value per episode (mean over seeds); bold line = Gaussian-smoothed trend, sigma 5 episodes
-        # (supervisor's gaussian_filter1d, 8 Nov 2026).
-        ax.plot(x, raw.mean(0), marker='o', ms=2, lw=.5, alpha=.18, color=COLOR.get(method))
-        ax.plot(x, gaussian_filter1d(raw.mean(0), 5, mode='nearest'), lw=2, color=COLOR.get(method), label=LABEL.get(method, method))
+        # v9 look (user chose it, 8 Nov 2026): 25-episode moving average of each seed (trailing, as v9);
+        # bold = mean of those curves, band = lowest to highest seed. No faint raw dots.
+        sm = np.array([moving(list(r), 25) for r in raw])
+        if len(raw) > 1:
+            ax.fill_between(x, sm.min(0), sm.max(0), color=COLOR.get(method), alpha=.2, lw=0)
+        ax.plot(x, sm.mean(0), lw=1.8, color=COLOR.get(method), label=LABEL.get(method, method))
         if n < 200:
             continue
         last, prev = raw[:, -100:].mean(), raw[:, -200:-100].mean()
@@ -290,10 +300,15 @@ if curves:
         a1.plot(v[0], v[2], color=COLOR.get(method), label=LABEL.get(method, method))
         n = min(len(s[0]) for s in seeds.values())
         loss = np.nanmean(np.array([s[3][:n] for s in seeds.values()]), 0)
-        a2.plot(v[0][:n], loss, marker='o', ms=2, lw=.5, alpha=.18, color=COLOR.get(method))
         if not np.isnan(loss).all():  # PPO/Q-learning have no DDQN loss
+            # v9 look: 25-episode moving average; bold = mean of the seeds, band = range of the seeds' own averaged curves
             ok = ~np.isnan(loss)
-            a2.plot(np.asarray(v[0][:n])[ok], gaussian_filter1d(loss[ok], 5, mode='nearest'), lw=2,
+            xs = np.asarray(v[0][:n])[ok]
+            per_seed = np.array([np.asarray(s[3][:n], float)[ok] for s in seeds.values()])
+            if len(per_seed) > 1 and not np.isnan(per_seed).any():
+                sm = np.array([moving(list(r), 25) for r in per_seed])
+                a2.fill_between(xs, sm.min(0), sm.max(0), color=COLOR.get(method), alpha=.2, lw=0)
+            a2.plot(xs, moving(list(loss[ok]), 25), lw=1.8,
                     color=COLOR.get(method), label=LABEL.get(method, method))
     a1.set_xlabel('Episode'); a1.set_ylabel('Epsilon'); a1.set_title('Exploration (PPO: no epsilon)'); a1.grid(alpha=.3); a1.legend()
     a2.set_xlabel('Episode'); a2.set_ylabel('Training loss'); a2.set_title('Training loss'); a2.set_yscale('symlog', linthresh=1e-3)
@@ -386,13 +401,13 @@ if milan_runs:
     # Network power uses SBS + MBS energy, so sleeping that pushes traffic to the MBS is not hidden.
     # Short titles; units in brackets.
     profile('14_milan_power_profile.png', 'sbs_power_w', 'Power per SBS (W)', 'Milan: SBS power')
-    profile('14b_milan_network_power_profile.png', 'network_power_w', 'Network power (W)', 'Milan: network power')
+    profile('14b_milan_network_power_profile.png', 'network_power_w', 'Network power (W)', 'Milan: network power (assumed MBS power)')
     profile('15_milan_drop_profile.png', 'drop_rate', 'Packet drop (%)', 'Milan: packet drop', scale=100, hline=QOS_LINE)
     profile('15b_milan_reward_profile.png', 'reward', 'Reward per step', 'Milan: reward')
 
     learners = [m for m in methods if m != 'always-active' and any((m, d) in msum for d in days)]
     panels = [('sbs_energy_saving_pct', 'Energy saving (%)', 1), ('drop_rate', 'Packet drop (%)', 100),
-              ('ee_network_bit_per_j', 'Network EE (Mbit/J)', 1e-6), ('reward_per_step', 'Reward per step', 1)]
+              ('ee_sbs_bit_per_j', 'SBS EE (Mbit/J)', 1e-6), ('reward_per_step', 'Reward per step', 1)]
     fig, axes = plt.subplots(1, len(panels), figsize=(4.6 * len(panels), 4.8))
     width = .8 / max(1, len(days))
     for ax, (key, ylabel, scale) in zip(axes, panels):

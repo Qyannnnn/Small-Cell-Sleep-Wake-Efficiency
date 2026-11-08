@@ -51,7 +51,7 @@ for meth, _ in METHODS:
         train_reward=float(conv[meth]['mean_reward_last100']) if meth in conv else np.nan,
         eval_reward=np.nanmean([m(meth, l, 'reward_per_step') for l in LOW]),
         saving=np.nanmean([m(meth, l, 'sbs_energy_saving_pct') for l in LOW]) if meth != 'always-active' else 0.0,
-        ee=np.nanmean([m(meth, l, 'ee_network_bit_per_j', 1e-6) for l in LOW]),
+        ee=np.nanmean([m(meth, l, 'ee_sbs_bit_per_j', 1e-6) for l in LOW]),  # SBS EE (CP2 has no MBS power; user 8 Nov)
         drop=np.nanmean(drops),
         worst_drop=worst if meth != 'always-active' else max(drops),
         loads_ok=sum(d <= TAU for d in drops),
@@ -63,7 +63,7 @@ for meth, _ in METHODS:
         m_drop=mil(meth, 'drop_rate', 100),
         m_slots=mil(meth, 'slots_over_5pct_drop', 100),
         m_delay=mil(meth, 'delay_ms'),
-        m_ee=mil(meth, 'ee_network_bit_per_j', 1e-6),
+        m_ee=mil(meth, 'ee_sbs_bit_per_j', 1e-6),
         m_reward=mil(meth, 'reward_per_step'),
     ))
 with open(F / 'csv/comparison_overview.csv', 'w', newline='') as f:
@@ -74,7 +74,7 @@ COLS = [  # key, header, fmt, better, drop-check
     ('train_reward', 'Training reward\n(last 100 ep)', '{:.2f}', 'high', False),
     ('eval_reward', 'Test reward', '{:.2f}', 'high', False),
     ('saving', 'SBS energy\nsaving (%)', '{:.0f}', 'high', False),
-    ('ee', 'Energy eff.\n(Mbit/J)', '{:.2f}', 'high', False),
+    ('ee', 'SBS EE\n(Mbit/J)', '{:.2f}', 'high', False),
     ('drop', 'Packet drop\n(%, mean)', '{:.1f}', 'low', True),
     ('worst_drop', 'Drop, worst\nseed & load (%)', '{:.1f}', 'low', True),
     ('loads_ok', 'Loads with\ndrop ≤ 5% (of 4)', '{:d}', 'high', False),
@@ -85,8 +85,8 @@ COLS = [  # key, header, fmt, better, drop-check
 MCOLS = [
     ('m_reward', 'Test reward', '{:.2f}', 'high', False),
     ('m_saving', 'SBS energy\nsaving (%)', '{:.0f}', 'high', False),
-    ('m_net', 'Network saving\nincl. MBS (%)', '{:.0f}', 'high', False),
-    ('m_ee', 'Energy eff.\n(Mbit/J)', '{:.2f}', 'high', False),
+    ('m_net', 'Network saving\n(assumed MBS) (%)', '{:.0f}', 'high', False),
+    ('m_ee', 'SBS EE\n(Mbit/J)', '{:.2f}', 'high', False),
     ('m_drop', 'Packet drop\n(%)', '{:.1f}', 'low', True),
     ('m_slots', '10-min slots with\ndrop > 5% (%)', '{:.0f}', 'low', False),
     ('m_delay', 'Delay\n(ms)', '{:.1f}', 'low', False),
@@ -131,9 +131,9 @@ def table(ax, cols, title, note):
 fig, (a1, a2) = plt.subplots(2, 1, figsize=(17, 13), gridspec_kw=dict(height_ratios=[1, 1]))
 table(a1, COLS, f'A. Synthetic traffic: mean over test loads 0.1, 0.3, 0.5, 1.0 (mean of {NSEED} training seeds)',
       'Blue = best learning method in the column.  Drop cells: ✓ meets the CP2 QoS limit (≤ 5%), ✗ exceeds it.  '
-      'Loads 1.5-2.0 overload every method incl. always ACTIVE (15-37% drop), see 17b.')
+      'Loads 1.5 and 2.0 are shown per load in 17b.')
 table(a2, MCOLS, f'B. Real Milan traffic: mean of {len(days)} days ({DAYS_TXT}), 144 ten-minute slots each (mean of {NSEED} training seeds)',
-      'Network saving includes the MBS that serves offloaded traffic (MBS power model is a placeholder).')
+      'Network saving includes the MBS; CP2 gives no MBS power, so the simulator assumes the SBS power model for it.')
 fig.suptitle(f'Method comparison - {F.name.split("_")[0]} (DF-DRL-ASM framework, same state, mask and reward for every agent)', fontsize=14, fontweight='bold', x=0.01, ha='left')
 fig.tight_layout(rect=(0, 0, 1, 0.97))
 fig.savefig(F / 'graphs/17_comparison_table.png', dpi=150); plt.close(fig)

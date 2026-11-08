@@ -1,13 +1,13 @@
 """Milan week graphs with x = episode (user graph rule: x-axis is always the episode).
 
 Each Milan episode = one 10-minute slot of the real traffic trace, so one day = 144 episodes and the week = 1008.
-Faint dots = the real value of each episode (mean over the 5 seeds); bold line = Gaussian-smoothed trend
-(supervisor's gaussian_filter1d, sigma 3 episodes = 30 min). The top strip shows the
-Milan load factor of that episode, so the dots can be read against the traffic.
+v9 look: bold line = mean of the 5 seeds, centred 7-episode moving average (70 min); band = range of the seeds'
+own averaged curves. The top strip shows the Milan load factor of that episode, so the lines can be read
+against the traffic.
 
 Usage: python3 plot-milan-episodes.py --final-dir results/final-v19-fixed42_20261104-1215
 Writes <final-dir>/csv/milan_episode_metrics.csv and <final-dir>/graphs/22_milan_episode_*.png"""
-import argparse, csv, importlib.util
+import argparse, csv, importlib.util, warnings
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -26,6 +26,7 @@ pem = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pem)
 LABEL, COLOR = pem.LABEL, pem.COLOR
 SLOTS_PER_DAY = 144
+MA = 7  # moving-average window (episodes of 10 min), centred
 
 
 # ---- find the Milan runs ----
@@ -70,14 +71,16 @@ def week_figure(series, load, key, ylabel, title, fname, out, days, hline=None):
     ax0.set_ylabel('Load factor')
     ax0.grid(alpha=.3)
 
-    # Real values: faint dots linked by a faint line. Smoothed trend (Gaussian, sigma 3 episodes = 30 min): bold line.
-    # Always ACTIVE is a thick dashed grey line underneath, so it still shows when an agent
+    # v9 look (user chose it, 8 Nov): bold = mean of the 5 trained models, moving average over 7 episodes (70 min,
+    # centred so the daily peaks stay in place); band = lowest to highest model after the same average on each
+    # model's own curve. Always ACTIVE is a thick dashed grey line underneath, so it still shows when an agent
     # (Federated Q-learning) gives exactly the same values.
     for m in [m for m in LABEL if m in series]:
         y = series[m][key]
         aa = m == 'always-active'
-        ax.plot(x[:len(y)], y, marker='o', ms=1.8, lw=.4, alpha=.15, color=COLOR[m], zorder=1)
-        ax.plot(x[:len(y)], pem.smooth(y, 3), color=COLOR[m], label=LABEL[m],
+        if not aa and len(series[m][key + '_seeds']) > 1:
+            pem.band(ax, x[:len(y)], series[m][key + '_seeds'], MA, COLOR[m], centered=True)
+        ax.plot(x[:len(y)], pem.smooth(y, MA, centered=True), color=COLOR[m], label=LABEL[m],
                 lw=3.2 if aa else 1.6, ls='--' if aa else '-', alpha=.7 if aa else 1, zorder=2 if aa else 3)
     if hline:
         ax.axhline(hline[0], color='red', ls=':', lw=1.2, label=hline[1])
@@ -119,8 +122,9 @@ if __name__ == '__main__':
         w.writeheader()
         w.writerows(rows)
 
-    # ---- mean over seeds for each method and episode ----
+    # ---- per method: one curve per trained model (seed), and their mean ----
     # Energy saving per episode = 1 - agent SBS power / always-ACTIVE SBS power in the same episode.
+    # The per-seed curves (key + '_seeds', rows = seeds) give the band; the mean gives the bold line.
     # The load strip uses the always-ACTIVE run (same trace for every method).
     n = len(days) * SLOTS_PER_DAY
     by = defaultdict(lambda: defaultdict(list))
@@ -128,18 +132,33 @@ if __name__ == '__main__':
         by[r['method']][r['week_episode']].append(r)
     keys = ['sbs_power_w', 'drop_pct', 'ee_network_mbit_per_j', 'ee_mbit_per_j', 'sinr_db', 'reward_w',
             'throughput_mbps_per_sbs', 'delay_ms', 'switches_per_sbs_per_s']
+    base_power = {e: float(eps[0]['sbs_power_w']) for e, eps in by.get('always-active', {}).items()}
+
+    def value(r, k):
+        if k == 'saving_pct':
+            e = r['week_episode']
+            return 100 * (1 - float(r['sbs_power_w']) / base_power[e]) if e in base_power else np.nan
+        return float(r[k])
+
     series = {}
-    for m, eps in by.items():
-        series[m] = {k: np.array([np.nanmean([float(r[k]) for r in eps[e]]) if e in eps else np.nan for e in range(n)])
-                     for k in keys}
-    base = series.get('always-active')
-    for m in series:
-        series[m]['saving_pct'] = 100 * (1 - series[m]['sbs_power_w'] / base['sbs_power_w']) if base else np.full(n, np.nan)
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore', RuntimeWarning)  # an episode where every seed is NaN (e.g. SINR while all asleep)
+        for m in by:
+            seeds = sorted({r['seed'] for eps in by[m].values() for r in eps})
+            series[m] = {}
+            for k in keys + ['saving_pct']:
+                per_seed = np.full((len(seeds), n), np.nan)
+                for e, eps in by[m].items():
+                    for r in eps:
+                        per_seed[seeds.index(r['seed']), e] = value(r, k)
+                series[m][k] = np.nanmean(per_seed, 0)
+                series[m][k + '_seeds'] = per_seed
     load_src = by.get('always-active') or next(iter(by.values()))
     load = np.array([load_src[e][0]['milan_load'] if e in load_src else np.nan for e in range(n)])
 
     # ---- the graphs (short titles, units in brackets) ----
-    # Network EE (SBS + MBS) is the main energy-efficiency graph; SBS-only EE is the second one.
+    # SBS EE is the main energy-efficiency graph; network EE uses the placeholder MBS power (not in CP2),
+    # so it is an extra marked "assumed MBS power" (user decision 8 Nov 2026).
     # Energy saving leaves out Always ACTIVE (it is the 0% reference).
     G = FIN / 'graphs' / '2-milan'
     G.mkdir(parents=True, exist_ok=True)
@@ -148,7 +167,7 @@ if __name__ == '__main__':
         week_figure(series, load, 'sbs_power_w', 'Power per SBS (W)', 'Milan: SBS power', '22_milan_episode_sbs_power.png', G, days),
         week_figure(saving, load, 'saving_pct', 'Energy saving (%)', 'Milan: energy saving vs Always ACTIVE', '22_milan_episode_energy_saving.png', G, days),
         week_figure(series, load, 'drop_pct', 'Packet drop (%)', 'Milan: packet drop', '22_milan_episode_packet_drop.png', G, days, hline=(5, 'QoS limit 5%')),
-        week_figure(series, load, 'ee_network_mbit_per_j', 'Network EE (Mbit/J)', 'Milan: network EE (SBS + MBS)', '22_milan_episode_ee_network.png', G, days),
+        week_figure(series, load, 'ee_network_mbit_per_j', 'Network EE (Mbit/J)', 'Milan: network EE (assumed MBS power)', '22_milan_episode_ee_network.png', G, days),
         week_figure(series, load, 'ee_mbit_per_j', 'SBS EE (Mbit/J)', 'Milan: SBS EE', '22_milan_episode_ee_sbs.png', G, days),
         week_figure(series, load, 'sinr_db', 'SINR (dB)', 'Milan: SINR', '22_milan_episode_sinr.png', G, days),
         week_figure(series, load, 'reward_w', 'Reward per step', 'Milan: reward', '22_milan_episode_reward.png', G, days),
