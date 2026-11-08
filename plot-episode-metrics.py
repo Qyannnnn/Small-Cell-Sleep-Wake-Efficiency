@@ -4,7 +4,8 @@ efficiency, SINR and energy use, for every agent of a final run, with the always
 
 Per episode the values are network level: mean over the SBSs and 128 steps (reward terms, SINR while serving) or
 totals over them (drop = dropped / (delivered + dropped); energy efficiency = delivered bits / SBS energy).
-Lines = mean over the training seeds of a 25-episode moving average; band = range over the seeds.
+Faint line = real per-episode value (mean over the training seeds); band = range over the seeds; bold line =
+Gaussian-smoothed trend (sigma 8 episodes); dashed grey = always ACTIVE on the same episodes (with --baseline-dir).
 Note: the training load is drawn from U(0.3, 2.0) every episode, so episode values move with the load; the baseline
 line runs the same loads and traffic, which makes the agent-vs-baseline gap the meaningful part.
 
@@ -18,8 +19,9 @@ import numpy as np
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
+from scipy.ndimage import gaussian_filter1d
 
-W = {'E': 1, 'R': 1, 'L': 3, 'D': 1, 'C': 0.2}  # CP2 weights (training reward of the w_L 3 runs); v19 reads them from config.json
+W ={'E': 1, 'R': 1, 'L': 3, 'D': 1, 'C': 0.2}  # CP2 weights (training reward of the w_L 3 runs); v19 reads them from config.json
 LABEL = {'fed-ddqn': 'Federated DDQN', 'fed-ppo': 'Federated PPO', 'fed-qlearning': 'Federated Q-learning',
          'ind-ddqn': 'Independent DDQN', 'always-active': 'Always ACTIVE'}
 COLOR = {'fed-ddqn': '#1f77b4', 'fed-ppo': '#2ca02c', 'fed-qlearning': '#9467bd', 'ind-ddqn': '#ff7f0e', 'always-active': '#555555'}
@@ -114,20 +116,31 @@ def per_episode(job):
     return rows
 
 
-def moving(y):
+# ---- smoothing (supervisor: gaussian_filter1d) ----
+# Real values are drawn faint; the smoothed line on top shows the trend clearly.
+# NaN episodes (e.g. no SINR when every SBS slept) are skipped by weighting, so they don't pull the line to 0.
+SIGMA = 8  # episodes (about as smooth as the old 25-episode moving average)
+
+
+def smooth(y, sigma=SIGMA):
     y = np.asarray(y, float)
-    return np.array([np.nanmean(y[max(0, i - MA + 1):i + 1]) for i in range(len(y))])
+    ok = ~np.isnan(y)
+    num = gaussian_filter1d(np.where(ok, y, 0.0), sigma, mode='nearest')
+    den = gaussian_filter1d(ok.astype(float), sigma, mode='nearest')
+    with np.errstate(invalid='ignore', divide='ignore'):
+        return np.where(den > 1e-6, num / den, np.nan)
 
 
 def figure(data, key, ylabel, title, fname, out, pct_of_baseline=False, hlines=()):
-    """One training graph: x = training episode, one dot per episode = the real value, mean over the training seeds.
-    No moving average (user rule). pct_of_baseline: value as % of always ACTIVE on the same episode (100% line)."""
+    """One training graph: x = training episode. Faint dots + thin line = the real value of each episode (mean over the
+    training seeds); bold line = Gaussian-smoothed trend (sigma = SIGMA episodes).
+    pct_of_baseline: value as % of always ACTIVE on the same episode (100% line)."""
     fig, ax = plt.subplots(figsize=(10, 5.2))
     base = data.get('always-active', {})
 
-    # ---- one dot series per agent ----
-    # Each dot = that episode's value averaged over the 5 training seeds (no smoothing).
-    # Always ACTIVE (same loads and traffic as the agents) is drawn as grey dots underneath.
+    # ---- one series per agent ----
+    # Real values: faint dots linked by a faint line. Smoothed trend: bold line in the same colour (legend).
+    # Always ACTIVE (same loads and traffic as the agents) is drawn underneath.
     for m in [m for m in LABEL if m in data and not (pct_of_baseline and m == 'always-active')]:
         raws = []
         for s, rows in sorted(data[m].items()):
@@ -141,9 +154,20 @@ def figure(data, key, ylabel, title, fname, out, pct_of_baseline=False, hlines=(
             continue
         n = min(map(len, raws))
         x = np.arange(n)
-        y = np.nanmean(np.array([r[:n] for r in raws]), axis=0)
-        ax.plot(x, y, ls='none', marker='o', ms=2.4, alpha=.65, color=COLOR[m], label=LABEL[m],
-                zorder=1 if m == 'always-active' else 2)
+        arr = np.array([r[:n] for r in raws])
+        y = np.nanmean(arr, axis=0)
+        z = 1 if m == 'always-active' else 2
+
+        # Old v9 look (user liked it, 8 Nov): faint line = each episode (mean of seeds), band = range over the
+        # seeds (smoothed the same way), bold = smoothed trend. Always ACTIVE = dashed dark grey line.
+        if m == 'always-active':
+            ax.plot(x, smooth(y), lw=2, ls='--', color='#333333', label=LABEL[m], zorder=z + 2)
+            continue
+        ax.plot(x, y, lw=.6, alpha=.25, color=COLOR[m], zorder=z)
+        if len(raws) > 1:
+            with np.errstate(all='ignore'):
+                ax.fill_between(x, smooth(np.nanmin(arr, 0)), smooth(np.nanmax(arr, 0)), color=COLOR[m], alpha=.10, lw=0, zorder=z)
+        ax.plot(x, smooth(y), lw=2, color=COLOR[m], label=LABEL[m], zorder=z + 2)
 
         # the tested checkpoint (model selection), if given with --mark
         if m in MARK and MARK[m] < n:
@@ -192,7 +216,8 @@ if __name__ == '__main__':
     data = defaultdict(lambda: defaultdict(list))
     for r in allrows:
         data[r['method']][r['seed']].append(r)
-    G = FIN / 'graphs'
+    G = FIN / 'graphs' / '1-training'
+    G.mkdir(parents=True, exist_ok=True)
     made = []
     # ---- graph list (short titles, units in brackets) ----
     # Reward terms are the raw terms (0..1, before weighting); the total reward uses the run's own weights.

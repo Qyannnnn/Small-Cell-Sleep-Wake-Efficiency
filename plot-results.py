@@ -19,6 +19,7 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import numpy as np
+from scipy.ndimage import gaussian_filter1d
 
 ROOT = Path(sys.argv[1]).resolve()
 CSV, GRAPHS = ROOT / 'csv', ROOT / 'graphs'
@@ -30,7 +31,8 @@ try:  # number of SBSs of this run's network set-up (envs.py), recorded in exper
     N_SBS = int(_common[_common.index('--sbs') + 1]) if '--sbs' in _common else 7
 except (OSError, ValueError):
     N_SBS = 7
-LABEL = {'fed-ddqn': 'DF-DRL-ASM (federated DDQN)', 'fed-ppo': 'Federated PPO', 'fed-qlearning': 'Federated Q-learning',
+# Short legend names (user graph rule, 4 Nov 2026): no long descriptions in legends.
+LABEL = {'fed-ddqn': 'Federated DDQN', 'fed-ppo': 'Federated PPO', 'fed-qlearning': 'Federated Q-learning',
          'ind-ddqn': 'Independent DDQN', 'ind-ppo': 'Independent PPO', 'ind-qlearning': 'Independent Q-learning',
          'federated': 'Federated DDQN (FedAvg)', 'independent': 'Independent DDQN', 'always-active': 'Always ACTIVE'}
 COLOR = {'fed-ddqn': '#1f77b4', 'fed-ppo': '#2ca02c', 'fed-qlearning': '#9467bd', 'ind-ddqn': '#ff7f0e',
@@ -39,6 +41,7 @@ ORDER = list(LABEL)
 MODES = ['ACTIVE', 'SM1', 'SM2', 'SM3']
 # SINR quality levels (supervisor, 2026-10-25): > 15 dB Excellent, 10-15 Good, 5-10 Fair / Regular, < 5 Poor (not a CP2 value).
 SINR_BANDS = [(15, 'Excellent (> 15 dB)', '#2ca02c'), (10, 'Good (10-15 dB)', '#bcbd22'), (5, 'Fair (5-10 dB); Poor below', '#d62728')]
+QOS_LINE = (5, 'QoS limit 5%')
 
 
 def read_csv(p):
@@ -54,17 +57,24 @@ def write_csv(name, rows):
         w.writeheader(); w.writerows(rows)
 
 
+def last_mbs_energy(log):
+    """MBS modeled energy (J) from the last complete '@FYP' line of one simulator log.
+
+    Reads the log backwards and skips a line cut off mid-write (a stopped run can leave one).
+    Returns 0.0 when the log has no complete observation.
+    """
+    for line in reversed(log.read_text(errors='replace').splitlines()):
+        if line.startswith('@FYP '):
+            try:
+                return json.loads(line[5:]).get('mbs', {}).get('modeled_energy_j', 0.0)
+            except json.JSONDecodeError:
+                continue
+    return 0.0
+
+
 def mbs_energy(run):
-    """MBS modeled energy per episode from the last observation of each simulator log."""
-    total = 0.0
-    for log in run.glob('simulator-*.log'):
-        last = None
-        for line in log.open():
-            if line.startswith('@FYP '):
-                last = line
-        if last:
-            total += json.loads(last[5:]).get('mbs', {}).get('modeled_energy_j', 0.0)
-    return total
+    """MBS modeled energy summed over the episodes (one simulator log each) of a run."""
+    return sum(last_mbs_energy(log) for log in run.glob('simulator-*.log'))
 
 
 def eval_metrics(run):
@@ -136,7 +146,12 @@ write_csv('evaluation_summary.csv', [dict(method=m, load=l, seeds=sum(1 for r in
                                      for (m, l), s in summary.items()])
 
 
-def metric_plot(fname, key, ylabel, title, scale=1.0, hline=None, methods_=None, logy=False):
+def metric_plot(fname, key, ylabel, title, scale=1.0, hline=None, methods_=None, logy=False, bands=False):
+    """One metric against the fixed evaluation loads: mean over training seeds (dot) with ± std.
+
+    Short title and legend names; the unit is in brackets in ylabel.
+    bands=True adds the SINR quality levels (SINR graph only).
+    """
     fig, ax = plt.subplots(figsize=(7, 4.5))
     x = [float(l) for l in loads]
     for method in methods_ or methods:
@@ -147,7 +162,10 @@ def metric_plot(fname, key, ylabel, title, scale=1.0, hline=None, methods_=None,
         mean = np.array([m[0] for m in ms]) * scale; std = np.array([m[1] for m in ms]) * scale
         ax.errorbar(xs, mean, yerr=std, marker='o', capsize=3, label=LABEL[method], color=COLOR[method])
     if hline:
-        ax.axhline(hline[0], ls='--', color='red', lw=1, label=hline[1])
+        ax.axhline(hline[0], ls=':', color='red', lw=1.3, label=hline[1])
+    if bands:
+        for y, label, c in SINR_BANDS:
+            ax.axhline(y, color=c, ls='--', lw=1.3, label=label)
     ax.set_xlabel('Traffic load factor'); ax.set_ylabel(ylabel); ax.set_title(title); ax.set_xticks(x)
     if logy:
         ax.set_yscale('log')
@@ -155,23 +173,23 @@ def metric_plot(fname, key, ylabel, title, scale=1.0, hline=None, methods_=None,
     fig.tight_layout(); fig.savefig(GRAPHS / fname, dpi=150); plt.close(fig)
 
 
+# ---- graphs against the fixed loads ----
+# Network EE (SBS + MBS energy) is the main EE graph; SBS-only EE is kept as 04b.
+# SINR is shown against load here (fixed-load runs); the per-episode SINR graph is in plot-episode-metrics.py.
 if summary:
-    metric_plot('02_power_consumption_vs_load.png', 'sbs_power_w', 'Average power per SBS (W)',
-                'SBS power consumption: RL agents vs always ACTIVE (mean ± std over seeds)')
-    metric_plot('02b_network_power_vs_load.png', 'network_power_w', f'Network power, {N_SBS} SBS + MBS (W)',
-                'Network power including the MBS (modeled)')
-    metric_plot('04_energy_efficiency_vs_load.png', 'ee_network_bit_per_j', 'Energy efficiency (bit/J)',
-                'Network energy efficiency (delivered bits / SBS+MBS energy)')
-    metric_plot('04b_energy_efficiency_sbs_vs_load.png', 'ee_sbs_bit_per_j', 'Energy efficiency (bit/J)',
-                'SBS energy efficiency (delivered bits / SBS energy)')
-    metric_plot('05_energy_saving_vs_load.png', 'sbs_energy_saving_pct', 'Energy saving vs always ACTIVE (%)',
-                'SBS energy saving', methods_=[m for m in methods if m != 'always-active'])
-    metric_plot('06_throughput_vs_load.png', 'throughput_mbps_per_sbs', 'Throughput per SBS (Mbps)', 'Delivered throughput')
-    metric_plot('07_delay_vs_load.png', 'delay_ms', 'Mean delivered packet delay (ms)', 'Packet delay')
-    metric_plot('08_packet_drop_vs_load.png', 'drop_rate', 'Packet drop rate (%)', 'Packet drop rate', scale=100,
-                hline=(5, 'CP2 QoS threshold tau = 5%'))
-    metric_plot('10_switching_vs_load.png', 'switches_per_sbs_per_s', 'Mode switches per SBS per second', 'Switching frequency')
-    metric_plot('11_reward_vs_load.png', 'reward_per_step', 'Mean reward per step', 'Evaluation reward (CP2 weights)')
+    metric_plot('01_sinr_vs_load.png', 'sinr_mean_db', 'SINR (dB)', 'SINR', bands=True)
+    metric_plot('02_power_consumption_vs_load.png', 'sbs_power_w', 'Power per SBS (W)', 'SBS power')
+    metric_plot('02b_network_power_vs_load.png', 'network_power_w', 'Network power (W)', f'Network power ({N_SBS} SBS + MBS)')
+    metric_plot('04_energy_efficiency_vs_load.png', 'ee_network_bit_per_j', 'Network EE (Mbit/J)', 'Network energy efficiency',
+                scale=1e-6)
+    metric_plot('04b_energy_efficiency_sbs_vs_load.png', 'ee_sbs_bit_per_j', 'SBS EE (Mbit/J)', 'SBS energy efficiency', scale=1e-6)
+    metric_plot('05_energy_saving_vs_load.png', 'sbs_energy_saving_pct', 'Energy saving (%)',
+                'Energy saving vs Always ACTIVE', methods_=[m for m in methods if m != 'always-active'])
+    metric_plot('06_throughput_vs_load.png', 'throughput_mbps_per_sbs', 'Throughput per SBS (Mbps)', 'Throughput')
+    metric_plot('07_delay_vs_load.png', 'delay_ms', 'Delay (ms)', 'Packet delay')
+    metric_plot('08_packet_drop_vs_load.png', 'drop_rate', 'Packet drop (%)', 'Packet drop', scale=100, hline=QOS_LINE)
+    metric_plot('10_switching_vs_load.png', 'switches_per_sbs_per_s', 'Switches per SBS (1/s)', 'Mode switching')
+    metric_plot('11_reward_vs_load.png', 'reward_per_step', 'Reward per step', 'Reward')
 
     # Sleep-mode utilisation (time in each physical mode), one panel per DDQN method.
     learners = [m for m in methods if m != 'always-active']
@@ -184,7 +202,7 @@ if summary:
         for i, mode in enumerate(MODES):
             vals = np.array([100 * summary[(method, l)][f'time_{mode.lower()}'][0] if (method, l) in summary else 0 for l in loads])
             ax.bar(loads, vals, bottom=bottom, label=mode); bottom += vals
-        ax.set_xlabel('Traffic load factor'); ax.set_ylabel('Time in mode (%)'); ax.set_title(f'Sleep-mode utilisation: {LABEL[method]}')
+        ax.set_xlabel('Traffic load factor'); ax.set_ylabel('Time in mode (%)'); ax.set_title(f'Sleep modes: {LABEL[method]}')
         ax.legend(loc='lower right')
     fig.tight_layout(); fig.savefig(GRAPHS / '09_sleep_mode_utilisation.png', dpi=150); plt.close(fig)
 
@@ -196,52 +214,29 @@ for (method, seed), by_load in sorted(runs.items()):
         for r in read_csv(d / 'steps.csv'):
             if r.get('sinr_db') not in ('', None, 'None'):
                 sinr_rows.append((method, seed, l, int(r['episode']), int(r['step']), int(r['agent']), float(r['sinr_db'])))
+# Samples are the logged per-step SINR (only while an SBS serves); an SBS asleep the whole episode has none.
+# The old time-in-episode SINR graph is removed (user graph rule); SINR vs load is graph 01 above.
+# Kept: SINR percentiles per load (CSV) and the distribution over all loads (01b).
 if sinr_rows:
-    ref_load = '1' if '1' in loads else loads[len(loads) // 2]
-    # An SBS that never serves (asleep the whole episode) has no SINR samples.
-    first_seed = {m: min(s for mm, s, *_ in sinr_rows if mm == m) for m in methods if any(x[0] == m for x in sinr_rows)}
-    series = defaultdict(lambda: defaultdict(list))
-    for method, seed, l, ep, step, agent, v in sinr_rows:
-        if l == ref_load and ep == 0 and seed == first_seed.get(method):
-            series[method][step].append(v)
-    write_csv('sinr_timeseries_load%s.csv' % ref_load,
-              [dict(method=m, step_ms=s, sbs_mean_sinr_db=round(st.mean(v), 4), sbs_count=len(v))
-               for m in series for s, v in sorted(series[m].items())])
     write_csv('sinr_summary.csv', [dict(method=m, load=l, samples=len(v), mean_db=round(st.mean(v), 3), p5_db=round(np.percentile(v, 5), 3),
                                         p50_db=round(np.percentile(v, 50), 3), p95_db=round(np.percentile(v, 95), 3))
                                    for m in methods for l in loads
                                    for v in [[x[6] for x in sinr_rows if x[0] == m and x[2] == l]] if v])
-    fig, ax = plt.subplots(figsize=(9, 5))
-    all_ours = []
-    for method in sorted(methods, key=lambda m: m != 'always-active'):  # baseline underneath
-        if series[method]:
-            xs = sorted(series[method]); ys = [st.mean(series[method][s]) for s in xs]; all_ours += ys
-            base_style = dict(lw=3.5, alpha=.35) if method == 'always-active' else dict(lw=1.2)
-            ax.plot(xs, ys, color=COLOR[method], label=f'Our SINR: {LABEL[method]}', **base_style)
-    for y, label, c in SINR_BANDS:
-        ax.axhline(y, color=c, ls='--', lw=1.3, label=label)
-    if all_ours:
-        ax.axhline(st.mean(all_ours), color='black', ls=':', lw=1.3, label=f'Our mean SINR ({st.mean(all_ours):.1f} dB)')
-    ax.set_xlabel('Time in episode (ms)'); ax.set_ylabel('SBS-average downlink SINR (dB)')
-    ax.set_title(f'Measured SINR (5G-LENA, load {ref_load}) vs SINR quality levels')
-    ax.grid(alpha=.3); ax.legend(fontsize=8, loc='center right')
-    fig.tight_layout(); fig.savefig(GRAPHS / '01_sinr_vs_quality_levels.png', dpi=150); plt.close(fig)
 
     fig, ax = plt.subplots(figsize=(8, 4.5))
     for method in methods:
         v = np.sort([x[6] for x in sinr_rows if x[0] == method])
         if len(v):
-            ax.plot(v, np.arange(1, len(v) + 1) / len(v), color=COLOR[method], label=f'Our SINR: {LABEL[method]}')
+            ax.plot(v, np.arange(1, len(v) + 1) / len(v), color=COLOR[method], label=LABEL[method])
     for y, label, c in SINR_BANDS:
         ax.axvline(y, color=c, ls='--', lw=1.3, label=label)
-    ax.set_xlabel('SBS-average downlink SINR (dB)'); ax.set_ylabel('CDF'); ax.set_title('SINR distribution, all evaluation loads')
+    ax.set_xlabel('SINR (dB)'); ax.set_ylabel('CDF'); ax.set_title('SINR distribution (all loads)')
     ax.grid(alpha=.3); ax.legend(fontsize=8)
     fig.tight_layout(); fig.savefig(GRAPHS / '01b_sinr_cdf.png', dpi=150); plt.close(fig)
 
 # ---------------- training / convergence ----------------
-def moving(xs, w):
-    return [st.mean(xs[max(0, i - w + 1):i + 1]) for i in range(len(xs))]
-
+# Real per-episode values only (user graph rule: no moving average). One dot per episode = mean over seeds.
+# The fuller training graphs (reward terms, EE, SINR per episode, chosen checkpoint) are made by plot-episode-metrics.py.
 train_rows, curves = [], defaultdict(dict)
 for d in sorted((ROOT / 'training').glob('*-seed*')):
     if not (d / 'episodes.csv').exists():
@@ -252,15 +247,14 @@ for d in sorted((ROOT / 'training').glob('*-seed*')):
         by[int(r['episode'])].append(r)
     eps = sorted(by)
     reward = [st.mean(float(r['mean_reward']) for r in by[e]) for e in eps]
-    ma = moving(reward, 25)
     loss = [st.mean(float(r['mean_ddqn_loss']) for r in by[e] if r['mean_ddqn_loss'])
             if any(r['mean_ddqn_loss'] for r in by[e]) else float('nan') for e in eps]
-    curves[method][seed] = (eps, reward, ma, [float(by[e][0]['epsilon_end']) for e in eps], loss)
-    for e, rw, m in zip(eps, reward, ma):
+    curves[method][seed] = (eps, reward, [float(by[e][0]['epsilon_end']) for e in eps], loss)
+    for e, rw in zip(eps, reward):
         r0 = by[e]
         dl = sum(float(r['delivered_packets']) for r in r0); dr = sum(float(r['dropped_packets']) for r in r0)
         train_rows.append(dict(method=method, seed=seed, episode=e, load=round(float(r0[0]['load']), 4), reward=round(rw, 6),
-                               reward_ma25=round(m, 6), epsilon=r0[0]['epsilon_end'], ddqn_loss=r0[0]['mean_ddqn_loss'],
+                               epsilon=r0[0]['epsilon_end'], ddqn_loss=r0[0]['mean_ddqn_loss'],
                                drop_rate=round(dr / max(1, dl + dr), 6),
                                awake_share=round(sum(float(r['action_active']) for r in r0) / (len(r0) * float(r0[0]['steps'])), 6)))
 write_csv('training_curves.csv', train_rows)
@@ -270,11 +264,12 @@ if curves:
     fig, ax = plt.subplots(figsize=(9, 5))
     for method, seeds in curves.items():
         n = min(len(v[0]) for v in seeds.values())
-        ma = np.array([v[2][:n] for v in seeds.values()])
-        x = seeds[next(iter(seeds))][0][:n]
-        ax.plot(x, ma.mean(0), color=COLOR.get(method), label=f'{LABEL.get(method, method)} (mean of {len(seeds)} seeds, 25-ep moving avg)')
-        ax.fill_between(x, ma.min(0), ma.max(0), color=COLOR.get(method), alpha=.2)
         raw = np.array([v[1][:n] for v in seeds.values()])
+        x = seeds[next(iter(seeds))][0][:n]
+        # Faint dots = real value per episode (mean over seeds); bold line = Gaussian-smoothed trend, sigma 5 episodes
+        # (supervisor's gaussian_filter1d, 8 Nov 2026).
+        ax.plot(x, raw.mean(0), marker='o', ms=2, lw=.5, alpha=.18, color=COLOR.get(method))
+        ax.plot(x, gaussian_filter1d(raw.mean(0), 5, mode='nearest'), lw=2, color=COLOR.get(method), label=LABEL.get(method, method))
         if n < 200:
             continue
         last, prev = raw[:, -100:].mean(), raw[:, -200:-100].mean()
@@ -283,21 +278,26 @@ if curves:
                          std_last100_across_episodes=round(raw[:, -100:].mean(0).std(), 4)))
     warm = json.loads(next((ROOT / 'training').glob('*-seed*/config.json')).read_text()).get('warmup_active_episodes', 0)
     if warm:
-        ax.axvspan(0, warm, color='grey', alpha=.12, label='ACTIVE warm-up episodes')
-    ax.set_xlabel('Episode'); ax.set_ylabel('Mean reward per step'); ax.set_title('Training reward convergence (load ~ U(0.3, 2.0) per episode)')
-    ax.grid(alpha=.3); ax.legend(fontsize=8)
+        ax.axvspan(0, warm, color='grey', alpha=.12, label='Warm-up')
+    ax.set_xlabel('Episode'); ax.set_ylabel('Reward per step'); ax.set_title('Training reward')
+    ax.grid(alpha=.3); ax.legend(fontsize=8, markerscale=2)
     fig.tight_layout(); fig.savefig(GRAPHS / '03_reward_convergence.png', dpi=150); plt.close(fig)
     write_csv('convergence.csv', conv)
 
     fig, (a1, a2) = plt.subplots(1, 2, figsize=(12, 4.5))
     for method, seeds in curves.items():
         v = next(iter(seeds.values()))
-        a1.plot(v[0], v[3], color=COLOR.get(method), label=LABEL.get(method, method))
+        a1.plot(v[0], v[2], color=COLOR.get(method), label=LABEL.get(method, method))
         n = min(len(s[0]) for s in seeds.values())
-        loss = np.nanmean(np.array([s[4][:n] for s in seeds.values()]), 0)
-        a2.plot(v[0][:n], moving(list(np.nan_to_num(loss)), 25), color=COLOR.get(method), label=LABEL.get(method, method))
-    a1.set_xlabel('Episode'); a1.set_ylabel('Epsilon'); a1.set_title('Exploration schedule (PPO: stochastic policy, no epsilon)'); a1.grid(alpha=.3); a1.legend()
-    a2.set_xlabel('Episode'); a2.set_ylabel('Training loss (25-ep moving avg)'); a2.set_title('Training loss (DDQN/Q-learning: TD error; PPO: surrogate loss)'); a2.set_yscale('symlog', linthresh=1e-3); a2.grid(alpha=.3); a2.legend()
+        loss = np.nanmean(np.array([s[3][:n] for s in seeds.values()]), 0)
+        a2.plot(v[0][:n], loss, marker='o', ms=2, lw=.5, alpha=.18, color=COLOR.get(method))
+        if not np.isnan(loss).all():  # PPO/Q-learning have no DDQN loss
+            ok = ~np.isnan(loss)
+            a2.plot(np.asarray(v[0][:n])[ok], gaussian_filter1d(loss[ok], 5, mode='nearest'), lw=2,
+                    color=COLOR.get(method), label=LABEL.get(method, method))
+    a1.set_xlabel('Episode'); a1.set_ylabel('Epsilon'); a1.set_title('Exploration (PPO: no epsilon)'); a1.grid(alpha=.3); a1.legend()
+    a2.set_xlabel('Episode'); a2.set_ylabel('Training loss'); a2.set_title('Training loss'); a2.set_yscale('symlog', linthresh=1e-3)
+    a2.grid(alpha=.3); a2.legend(markerscale=2)
     fig.tight_layout(); fig.savefig(GRAPHS / '12_epsilon_and_loss.png', dpi=150); plt.close(fig)
 
 
@@ -312,13 +312,7 @@ def milan_slots(run):
         rs = by[ep]
         secs = float(rs[0]['steps']) * STEP_S
         log = run / f'simulator-{ep}.log'
-        mbs = 0.0
-        if log.exists():
-            last = None
-            for line in log.open():
-                if line.startswith('@FYP '):
-                    last = line
-            mbs = json.loads(last[5:]).get('mbs', {}).get('modeled_energy_j', 0.0) if last else 0.0
+        mbs = last_mbs_energy(log) if log.exists() else 0.0
         e = sum(float(r['modeled_energy_j']) for r in rs)
         dl = sum(float(r['delivered_packets']) for r in rs); dr = sum(float(r['dropped_packets']) for r in rs)
         out.append(dict(slot=int(rs[0]['slot']), time=rs[0]['time'], mean_load=round(float(rs[0]['load']), 4),
@@ -371,30 +365,34 @@ if milan_runs:
                 slots_ = sorted(first)
                 y = np.array([[per_seed[s][k][key] for k in slots_] for s in per_seed]) * scale
                 hours = np.array([int(first[k]['time'][11:13]) + int(first[k]['time'][14:16]) / 60 for k in slots_])
-                style = dict(lw=3, alpha=.4) if method == 'always-active' else dict(lw=1.3)
-                ax.plot(hours, y.mean(0), color=COLOR[method], label=LABEL[method], **style)
+                # One real dot per 10-min slot (mean over seeds); a thin line only links the dots, no smoothing.
+                style = dict(lw=.6, ms=5, alpha=.5) if method == 'always-active' else dict(lw=.6, ms=3)
+                ax.plot(hours, y.mean(0), marker='o', color=COLOR[method], label=LABEL[method], **style)
                 if method != 'always-active' and len(per_seed) > 1:
                     ax.fill_between(hours, y.min(0), y.max(0), color=COLOR[method], alpha=.12)
                 load_line = (hours, [first[k]['mean_load'] for k in slots_])
             if hline:
-                ax.axhline(hline[0], ls='--', color='red', lw=1, label=hline[1])
+                ax.axhline(hline[0], ls=':', color='red', lw=1.3, label=hline[1])
             if load_line:
                 ax2 = ax.twinx()
                 ax2.fill_between(load_line[0], load_line[1], color='grey', alpha=.12, step='mid')
-                ax2.set_ylabel('Milan traffic: mean load factor (grey)'); ax2.set_ylim(0, max(load_line[1]) * 2.5)
+                ax2.set_ylabel('Milan load factor (grey)'); ax2.set_ylim(0, max(load_line[1]) * 2.5)
                 ax.set_zorder(ax2.get_zorder() + 1); ax.patch.set_visible(False)  # lines above the traffic shading
-            ax.set_xlim(0, 24); ax.set_xticks(range(0, 25, 3)); ax.set_xlabel('Hour of day (Milan local time)')
-            ax.set_ylabel(ylabel); ax.set_title(f'{title} - {day}'); ax.grid(alpha=.3); ax.legend(fontsize=8, loc='upper left')
+            ax.set_xlim(0, 24); ax.set_xticks(range(0, 25, 3)); ax.set_xlabel('Hour of day (h)')
+            ax.set_ylabel(ylabel); ax.set_title(f'{title} ({day})'); ax.grid(alpha=.3); ax.legend(fontsize=8, loc='upper left')
         fig.tight_layout(); fig.savefig(GRAPHS / fname, dpi=150); plt.close(fig)
 
-    profile('14_milan_power_profile.png', 'sbs_power_w', 'Average power per SBS (W)', 'Real Milan traffic: SBS power over the day')
-    profile('15_milan_drop_profile.png', 'drop_rate', 'Packet drop rate (%)', 'Real Milan traffic: packet drop over the day', scale=100,
-            hline=(5, 'CP2 QoS threshold tau = 5%'))
-    profile('15b_milan_reward_profile.png', 'reward', 'Mean reward per step', 'Real Milan traffic: reward over the day')
+    # ---- Milan graphs: over the day per slot (14-15b) and the whole-day summary bars (16) ----
+    # Network power uses SBS + MBS energy, so sleeping that pushes traffic to the MBS is not hidden.
+    # Short titles; units in brackets.
+    profile('14_milan_power_profile.png', 'sbs_power_w', 'Power per SBS (W)', 'Milan: SBS power')
+    profile('14b_milan_network_power_profile.png', 'network_power_w', 'Network power (W)', 'Milan: network power')
+    profile('15_milan_drop_profile.png', 'drop_rate', 'Packet drop (%)', 'Milan: packet drop', scale=100, hline=QOS_LINE)
+    profile('15b_milan_reward_profile.png', 'reward', 'Reward per step', 'Milan: reward')
 
     learners = [m for m in methods if m != 'always-active' and any((m, d) in msum for d in days)]
-    panels = [('sbs_energy_saving_pct', 'SBS energy saving vs always ACTIVE (%)', 1), ('drop_rate', 'Packet drop rate (%)', 100),
-              ('ee_network_bit_per_j', 'Network energy efficiency (Mbit/J)', 1e-6), ('reward_per_step', 'Mean reward per step', 1)]
+    panels = [('sbs_energy_saving_pct', 'Energy saving (%)', 1), ('drop_rate', 'Packet drop (%)', 100),
+              ('ee_network_bit_per_j', 'Network EE (Mbit/J)', 1e-6), ('reward_per_step', 'Reward per step', 1)]
     fig, axes = plt.subplots(1, len(panels), figsize=(4.6 * len(panels), 4.8))
     width = .8 / max(1, len(days))
     for ax, (key, ylabel, scale) in zip(axes, panels):
@@ -404,12 +402,12 @@ if milan_runs:
             ax.bar(np.arange(len(shown)) + j * width, [v[0] * scale for v in vals], width, yerr=[v[1] * scale for v in vals],
                    capsize=3, label=day, color=[COLOR[m] for m in shown], alpha=1 - .6 * j / max(1, len(days) - 1), edgecolor='black', lw=.5)
         if key == 'drop_rate':
-            ax.axhline(5, ls='--', color='red', lw=1)
+            ax.axhline(QOS_LINE[0], ls=':', color='red', lw=1.3)
         ax.set_xticks(np.arange(len(shown)) + width * (len(days) - 1) / 2)
-        ax.set_xticklabels([LABEL[m].replace(' (', '\n(') for m in shown], rotation=30, ha='right', fontsize=7)
+        ax.set_xticklabels([LABEL[m] for m in shown], rotation=30, ha='right', fontsize=7)
         ax.set_ylabel(ylabel); ax.grid(alpha=.3, axis='y')
-    axes[0].legend(title='day (solid = first)', fontsize=7)
-    fig.suptitle('Real Milan traffic (greedy policy, mean ± std over seeds)')
+    axes[0].legend(title='Day (solid = first)', fontsize=7)
+    fig.suptitle('Milan week (mean ± std over seeds)')
     fig.tight_layout(); fig.savefig(GRAPHS / '16_milan_summary.png', dpi=150); plt.close(fig)
 
 # ---------------- grid search ----------------
@@ -427,9 +425,9 @@ elif gp.exists():
                    marker='*' if i == 0 else 'o')
         if i == 0:
             ax.annotate('selected: ' + r['name'], (100 * r['drop'], r['power_w']), fontsize=8, xytext=(5, 5), textcoords='offset points')
-    ax.axvline(5, ls='--', color='red', label='CP2 drop threshold 5%')
-    ax.set_xlabel('Mean drop rate at loads 0.3/0.7/1.0 (%)'); ax.set_ylabel('Mean SBS power (W)')
-    ax.set_title('DDQN hyperparameter grid (green = meets drop threshold)'); ax.grid(alpha=.3); ax.legend()
+    ax.axvline(QOS_LINE[0], ls=':', color='red', label=QOS_LINE[1])
+    ax.set_xlabel('Packet drop (%)'); ax.set_ylabel('SBS power (W)')
+    ax.set_title('DDQN grid search'); ax.grid(alpha=.3); ax.legend()
     fig.tight_layout(); fig.savefig(GRAPHS / '13_grid_search.png', dpi=150); plt.close(fig)
 
 print('csv:', sorted(p.name for p in CSV.glob('*.csv')))

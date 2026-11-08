@@ -182,13 +182,16 @@ for k, ylabel, dec, title in METRICS:
 
     # ---- 21: value per test seed ----
     # x = test seed (1..N, each one unseen traffic pattern); one dot per test seed = mean of the 5 trained models.
-    # Real values only, no smoothing; short legend names (user rule).
+    # Faint line = real value per test seed; bold = Gaussian-smoothed (sigma 5 test seeds, user asked 8 Nov: raw too hard
+    # to read). Neighbouring test seeds are unrelated, so the bold line shows each method's average level, not a trend.
     fig, ax = plt.subplots(figsize=(11, 4.8))
     for m in pem.LABEL:
         if m not in by:
             continue
         ts, y = series(m, k)
-        ax.plot(ts, y, ls='none', marker='o', ms=3, alpha=.75, color=pem.COLOR[m], label=pem.LABEL[m])
+        aa = m == 'always-active'
+        ax.plot(ts, y, marker='o', ms=2, lw=.5, alpha=.2, color=pem.COLOR[m])
+        ax.plot(ts, pem.smooth(y, 5), lw=2, ls='--' if aa else '-', color='#333333' if aa else pem.COLOR[m], label=pem.LABEL[m])
     limits(ax, k)
     ax.set_xlabel('Test seed')
     ax.set_ylabel(ylabel)
