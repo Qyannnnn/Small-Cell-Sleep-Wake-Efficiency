@@ -120,7 +120,8 @@ def main():
     ap.add_argument('--gamma',type=float,default=ddqn.GAMMA)
     ap.add_argument('--batch-size',type=int,default=ddqn.BATCH_SIZE)
     ap.add_argument('--target-sync',type=int,default=ddqn.TARGET_UPDATE_INTERVAL)
-    ap.add_argument('--n-step',type=int,default=1,help='DDQN n-step returns (1 = plain one-step DDQN, up to v17); the CP2 reward is unchanged')
+    ap.add_argument('--n-step',type=int,default=1,help='n-step returns for DDQN and (v20) Q-learning; 1 = plain one-step update (DDQN up to v17, Q-learning up to v19); the CP2 reward is unchanged')
+    ap.add_argument('--fed-same-init',action='store_true',help='v20: every federated agent starts from the same model (agent 0), as in standard FedAvg')
     ap.add_argument('--replay-capacity',type=int,default=ddqn.REPLAY_CAPACITY)
     ap.add_argument('--hidden',type=int,nargs=2,default=[64,64])
     # v19: crash-safe training. --resume continues from <output>/resume.pt (full state, saved every --resume-every
@@ -148,10 +149,22 @@ def main():
             return rl.PPOAgent(learning_rate=args.lr,gamma=args.gamma,batch_size=args.batch_size,rollout_length=args.ppo_rollout,
                                epochs=args.ppo_epochs,entropy_coef=args.ppo_entropy,hidden=tuple(args.hidden),initial_active_prob=args.explore_active_prob)
         if args.algo=='qlearning':
-            return rl.QLearningAgent(learning_rate=args.lr,gamma=args.gamma,explore_active_prob=args.explore_active_prob)
+            return rl.QLearningAgent(learning_rate=args.lr,gamma=args.gamma,explore_active_prob=args.explore_active_prob,n_step=args.n_step)
         return ddqn.DDQNAgent(learning_rate=args.lr,gamma=args.gamma,batch_size=args.batch_size,replay_capacity=args.replay_capacity,
                               target_update_interval=args.target_sync,hidden=tuple(args.hidden),explore_active_prob=args.explore_active_prob,n_step=args.n_step)
     agents=[make_agent() for _ in range(args.agents)]
+
+    # ---- v20: federated agents start from the same model ----
+    # Standard FedAvg starts every client from one global model. Up to v19 each agent had its own random start, so the
+    # first FedAvg (step --fedavg-interval) averaged unrelated networks. With --fed-same-init every agent copies agent 0
+    # (online and target network); independent runs (no FedAvg) are never changed. Agents are still created as before,
+    # so the random-number streams (episode loads, traffic) stay the same as in v19.
+    if args.fed_same_init and args.fedavg_interval and len(agents)>1:
+        for a in agents[1:]:
+            a.online_network.load_state_dict(agents[0].online_network.state_dict())
+            if a.target_network is not a.online_network:
+                a.target_network.load_state_dict(agents[0].target_network.state_dict())
+
     warmup_steps=args.warmup_active_episodes*args.steps
     # Linear epsilon decay (CP2 Algorithm 1), counted from the end of the ACTIVE warm-up.
     epsilon=lambda: max(.05,1-.95*min(max(0,global_step-warmup_steps),args.epsilon_horizon)/args.epsilon_horizon)

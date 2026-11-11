@@ -52,7 +52,16 @@ ap.add_argument('--checkpoint-every', default='0', help='v19: keep a model check
 ap.add_argument('--train-only', action='store_true', help='v19: stop after training (the tested checkpoint is chosen afterwards by select-checkpoint.py)')
 ap.add_argument('--models', default='training',
                 help='Folder under the run folder whose <method>-seed<s>/agent-<i>.pt are tested (v19: selected = the chosen checkpoints)')
+
+# v20 fairness fixes (all off by default, so earlier versions run exactly as before).
+ap.add_argument('--q-n-step', default='1', help='v20: Q-learning n-step returns (16 = the same as DDQN); 1 = one-step Q-learning (up to v19)')
+ap.add_argument('--ppo-rollout-override', default=None,
+                help='v20: PPO steps per update, also over --grid-dir (500 so FedAvg every 500/1000/2000 steps falls at the end of a block)')
+ap.add_argument('--fed-same-init', action='store_true', help='v20: every federated agent starts from the same model (standard FedAvg)')
+ap.add_argument('--eval-seed', default=EVAL_SEED,
+                help='Simulator seed of the fixed-load tests (v20: a fresh seed; 90000 is also the checkpoint-validation seed)')
 args = ap.parse_args()
+EVAL_SEED = args.eval_seed
 COMMON = envs.ENVS[args.env]['args']
 
 def next_version():
@@ -90,9 +99,15 @@ if args.grid_dir and (args.grid_dir / 'best.json').exists():
 
 
 def hyper(algo):
+    # Later options win in the trainer, so these extras override the grid's values.
+    extra = []
     if algo == 'ddqn' and args.n_step != '1':
-        return hyper_base(algo) + ['--n-step', args.n_step]
-    return hyper_base(algo)
+        extra = ['--n-step', args.n_step]
+    if algo == 'qlearning' and args.q_n_step != '1':
+        extra = ['--n-step', args.q_n_step]
+    if algo == 'ppo' and args.ppo_rollout_override:
+        extra = ['--ppo-rollout', args.ppo_rollout_override]
+    return hyper_base(algo) + extra
 
 
 def hyper_base(algo):
@@ -130,6 +145,10 @@ for spec in args.reuse:
     for seed in args.seeds:
         src = Path(f'{prefix}-seed{seed}').resolve()
         dst = ROOT / 'training' / f'{method}-seed{seed}'
+        # v20: the FedAvg grid trained only some seeds; seeds without a folder there are trained here as usual.
+        if not src.exists():
+            say(f'reuse {method}: no {src.name} in {src.parent}, this seed is trained')
+            continue
         if not (src / 'summary.json').exists():
             raise SystemExit(f'cannot reuse {src}: no summary.json')
         if not dst.exists():
@@ -164,6 +183,7 @@ def train(job):
     rc = run([PY, 'train-ddqn-mbs-experiment.py', *COMMON, *hyper(algo), '--episodes', str(args.episodes), '--load', '0',
               '--seed', seed, '--fedavg-interval', args.fedavg_interval if federated else '0', '--fedavg-scope', args.fedavg_scope,
               '--max-wall-seconds', '86400', '--resume', '--checkpoint-every', args.checkpoint_every,
+              *(['--fed-same-init'] if federated and args.fed_same_init else []),
               '--output', str(out)], str(out) + '.stdout')
     return f'{out.name} training exit={rc} {int(time.time() - t0)}s'
 

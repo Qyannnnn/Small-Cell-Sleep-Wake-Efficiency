@@ -21,9 +21,11 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 
 W ={'E': 1, 'R': 1, 'L': 3, 'D': 1, 'C': 0.2}  # CP2 weights (training reward of the w_L 3 runs); v19 reads them from config.json
-LABEL = {'fed-ddqn': 'Federated DDQN', 'fed-ppo': 'Federated PPO', 'fed-qlearning': 'Federated Q-learning',
-         'ind-ddqn': 'Independent DDQN', 'always-active': 'Always ACTIVE'}
-COLOR = {'fed-ddqn': '#1f77b4', 'fed-ppo': '#2ca02c', 'fed-qlearning': '#9467bd', 'ind-ddqn': '#ff7f0e', 'always-active': '#555555'}
+# 'fed-ppo-sampled' = PPO models tested with actions sampled from the policy (v19 rerun, v20 main PPO result).
+LABEL = {'fed-ddqn': 'Federated DDQN', 'fed-ppo': 'Federated PPO', 'fed-ppo-sampled': 'Federated PPO (sampled)',
+         'fed-qlearning': 'Federated Q-learning', 'ind-ddqn': 'Independent DDQN', 'always-active': 'Always ACTIVE'}
+COLOR = {'fed-ddqn': '#1f77b4', 'fed-ppo': '#2ca02c', 'fed-ppo-sampled': '#17becf', 'fed-qlearning': '#9467bd', 'ind-ddqn': '#ff7f0e',
+         'always-active': '#555555'}
 PACKET_BITS = 1200 * 8
 STEP_S = 0.001
 MA = 25
@@ -251,5 +253,6 @@ if __name__ == '__main__':
                        '20_episode_energy_efficiency_network.png', G))
     made.append(figure(data, 'sbs_power_w', 'SBS energy use (% of always ACTIVE)', 'SBS energy use vs always ACTIVE',
                        '20_episode_energy_use_pct.png', G, pct_of_baseline=True))
+    made.append(figure(data, 'sbs_power_w', 'SBS power (W)', 'SBS power', '20_episode_sbs_power.png', G))
     made.append(figure(data, 'sinr_db', 'SINR (dB)', 'SINR while serving', '20_episode_sinr.png', G, hlines=SINR_LEVELS))
     print('written csv/training_episode_metrics.csv and', ', '.join(made))

@@ -11,6 +11,7 @@ Same state (10 inputs), action space (ACTIVE, SM1, SM2, SM3), action mask and re
 """
 import math
 import random
+from collections import deque
 
 import numpy as np
 import torch
@@ -173,16 +174,22 @@ class QTable(nn.Module):
 
 
 class QLearningAgent:
-    def __init__(self, learning_rate=0.1, gamma=0.99, explore_active_prob=0.0, epsilon_start=1.0):
+    def __init__(self, learning_rate=0.1, gamma=0.99, explore_active_prob=0.0, epsilon_start=1.0, n_step=1):
         self.alpha, self.gamma = learning_rate, gamma
         self.explore_active_prob = explore_active_prob
         self.epsilon = epsilon_start
         self.online_network = QTable()
         self.target_network = self.online_network  # tabular: no target table
         self.optimizer = _NoOptimizer()
-        self.replay_buffer = _Rollout()  # holds only the pending transition
+        self.replay_buffer = _Rollout()  # holds the transitions waiting for their table update
         self.training_steps = 0
         self.batch_size = 1
+
+        # n-step returns (v20), the same rule as DDQN (ddqn-agent.py): an update uses the discounted sum of the
+        # next n real rewards and the table value n steps later, so a delayed result (energy saved in deep sleep,
+        # packets expiring later) reaches the decision that caused it. 1 = plain one-step Q-learning (up to v19).
+        self.n_step = int(n_step)
+        self.nstep_queue = deque()
 
     def sample_count(self):
         return float(self.online_network.visits.sum())
@@ -201,24 +208,50 @@ class QLearningAgent:
         return int(np.argmax(q))
 
     def store_transition(self, state, action, reward, next_state, done, action_mask, next_action_mask):
-        self.replay_buffer.buffer[:] = [(np.asarray(state, dtype=np.float32), int(action), float(reward),
-                                         np.asarray(next_state, dtype=np.float32), bool(done),
-                                         np.asarray(next_action_mask, dtype=np.float32))]
+        step = (np.asarray(state, dtype=np.float32), int(action), float(reward),
+                np.asarray(next_state, dtype=np.float32), bool(done), np.asarray(next_action_mask, dtype=np.float32))
+        n = getattr(self, 'n_step', 1)
+        if n == 1:
+            self.replay_buffer.buffer[:] = [step]
+            return
+
+        # A full window of n steps gives one update for its oldest step; at the end of an episode every remaining
+        # step is updated with its shorter (terminal) return, as in ddqn-agent.py.
+        self.nstep_queue.append(step)
+        if len(self.nstep_queue) == n:
+            self._queue_nstep()
+        if done:
+            while self.nstep_queue:
+                self._queue_nstep()
+
+    def _queue_nstep(self):
+        """Turn the oldest queued step into one update: return of the window, bootstrap from the window's last state."""
+        ret = sum((self.gamma ** k) * item[2] for k, item in enumerate(self.nstep_queue))
+        state, action = self.nstep_queue[0][:2]
+        _, _, _, next_state, done, next_mask = self.nstep_queue[-1]
+        self.replay_buffer.buffer.append((state, action, ret, next_state, done, next_mask))
+        self.nstep_queue.popleft()
 
     def train_step(self):
+        """Apply every waiting update (one per step; at an episode end the last n-1 come together). Returns the mean
+        squared TD error, or None when nothing was waiting."""
         if not self.replay_buffer.buffer:
             return None
-        state, action, reward, next_state, done, next_mask = self.replay_buffer.buffer.pop()
         q, visits = self.online_network.q.data, self.online_network.visits
-        s, s2 = discretise(state), discretise(next_state)
-        nxt = q[s2].clone()
-        nxt[torch.as_tensor(next_mask < 0.5)] = -math.inf
-        target = reward + (0.0 if done else self.gamma * float(nxt.max()))
-        td = target - float(q[s, action])
-        q[s, action] += self.alpha * td
-        visits[s, action] += 1
-        self.training_steps += 1
-        return td * td
+        bootstrap = self.gamma ** getattr(self, 'n_step', 1)
+        errors = []
+        for state, action, ret, next_state, done, next_mask in self.replay_buffer.buffer:
+            s, s2 = discretise(state), discretise(next_state)
+            nxt = q[s2].clone()
+            nxt[torch.as_tensor(next_mask < 0.5)] = -math.inf
+            target = ret + (0.0 if done else bootstrap * float(nxt.max()))
+            td = target - float(q[s, action])
+            q[s, action] += self.alpha * td
+            visits[s, action] += 1
+            self.training_steps += 1
+            errors.append(td * td)
+        self.replay_buffer.buffer.clear()
+        return float(np.mean(errors))
 
     @staticmethod
     def federated_average(agents, scope='all'):
@@ -261,4 +294,32 @@ if __name__ == '__main__':
     assert q.select_action(s, full) == 2 and q.select_action(s, active_only) == 0
     q2 = QLearningAgent(); QLearningAgent.federated_average([q, q2])
     assert torch.equal(q.online_network.q, q2.online_network.q) and float(q2.online_network.q[discretise(s), 2]) > 0.9
-    print(f'rl-agents self-test PASS (Q-table {NUM_STATES} states x {ACTION_DIM} actions)')
+
+    # n-step Q-learning (v20), checked by hand with alpha 1 and gamma 0.5 on four states in different table rows.
+    def row(traffic):
+        x = np.zeros(STATE_DIM); x[3] = 1; x[0] = traffic
+        return x
+    s0, s1, s2, s3 = row(0.0), row(0.2), row(0.3), row(0.6)
+    assert len({discretise(x) for x in (s0, s1, s2, s3)}) == 4
+
+    # Terminal episode of 3 steps, n = 3: every step gets its full discounted return, no bootstrap.
+    q3 = QLearningAgent(learning_rate=1.0, gamma=0.5, n_step=3)
+    for x, x2, r, done in [(s0, s1, 1.0, False), (s1, s2, 2.0, False), (s2, s3, 4.0, True)]:
+        q3.store_transition(x, 0, r, x2, done, full, full); q3.train_step()
+    got = [float(q3.online_network.q[discretise(x), 0]) for x in (s0, s1, s2)]
+    assert np.allclose(got, [1 + .5 * 2 + .25 * 4, 2 + .5 * 4, 4.0]), got
+
+    # Non-terminal window, n = 2: return of 2 rewards + gamma^2 * best feasible table value of the state 2 steps later.
+    q4 = QLearningAgent(learning_rate=1.0, gamma=0.5, n_step=2)
+    q4.online_network.q.data[discretise(s2)] = torch.tensor([8.0, 1.0, 1.0, 100.0], dtype=torch.float64)
+    q4.store_transition(s0, 1, 1.0, s1, False, full, full); assert q4.train_step() is None
+    q4.store_transition(s1, 2, 2.0, s2, False, full, np.array([1, 1, 1, 0])); q4.train_step()
+    assert abs(float(q4.online_network.q[discretise(s0), 1]) - (1 + .5 * 2 + .25 * 8)) < 1e-9
+    assert float(q4.online_network.q[discretise(s1), 2]) == 0.0  # its window is not full yet
+
+    # n = 1 gives exactly the one-step rule used up to v19.
+    q5 = QLearningAgent(learning_rate=1.0, gamma=0.5, n_step=1)
+    q5.online_network.q.data[discretise(s1)] = torch.tensor([6.0, 0, 0, 0], dtype=torch.float64)
+    q5.store_transition(s0, 3, 1.0, s1, False, full, full); q5.train_step()
+    assert abs(float(q5.online_network.q[discretise(s0), 3]) - (1 + .5 * 6)) < 1e-9
+    print(f'rl-agents self-test PASS (Q-table {NUM_STATES} states x {ACTION_DIM} actions; n-step Q-learning checked)')
