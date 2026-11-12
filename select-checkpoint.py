@@ -53,6 +53,7 @@ ap.add_argument('--parallel', type=int, default=24)
 # so the original (greedy) selection in --final-dir is never overwritten.
 ap.add_argument('--sample-actions', action='store_true', help='PPO only: sample actions instead of argmax (evaluate-ddqn.py)')
 ap.add_argument('--only', default='', help='Only runs whose name starts with this, e.g. fed-ppo')
+ap.add_argument('--skip', default='', help='v21: leave out runs whose name starts with this (PPO is chosen separately, sampled)')
 ap.add_argument('--out', type=Path, help='Folder for validation/, selected/, csv/ and the tables (default: --final-dir)')
 args = ap.parse_args()
 
@@ -80,7 +81,8 @@ def finished(d):
 # ---- 1. find the runs and their checkpoints ----
 # A run = one training folder with summary.json PASS. Its checkpoints are the agent-0-ep<NNNN>.pt files;
 # each checkpoint gets a folder validation/<run>/ep<NNNN>/models/ with agent-<i>.pt links (what evaluate-ddqn.py reads).
-runs = [p for p in sorted((FIN / 'training').glob('*-seed*')) if p.is_dir() and finished(p) and p.name.startswith(args.only)]
+runs = [p for p in sorted((FIN / 'training').glob('*-seed*')) if p.is_dir() and finished(p) and p.name.startswith(args.only)
+        and not (args.skip and p.name.startswith(args.skip))]
 checkpoints = {}  # run name -> list of episodes
 for run in runs:
     eps = sorted(int(m.group(1)) for f in run.glob('agent-0-ep*.pt') for m in [re.match(r'agent-0-ep(\d+)\.pt$', f.name)] if m)
