@@ -105,9 +105,13 @@ class DDQNAgent:
         target_update_interval=TARGET_UPDATE_INTERVAL,
         explore_active_prob=0.0,
         hidden=(64, 64),
-        n_step=1
+        n_step=1,
+        loss_type="mse"
     ):
         self.state_dim = state_dim
+        # v21: TD loss, "mse" (up to v20) or "huber" (smooth L1: squared for errors below 1, linear above, so a few
+        # very large TD errors cannot dominate an update).
+        self.loss_type = loss_type
         # n-step returns: each stored transition carries the discounted sum of
         # the next n real rewards and bootstraps from the state n steps later,
         # so a delayed penalty (packets expiring ~50 steps after a sleep
@@ -298,8 +302,11 @@ class DDQNAgent:
                 + (self.gamma ** self.n_step) * (1.0 - dones_t) * next_target_q
             )
 
-        # Mean-squared TD error.
-        loss = nn.functional.mse_loss(current_q, targets)
+        # TD loss: mean-squared error (up to v20) or Huber (v21 option).
+        if getattr(self, "loss_type", "mse") == "huber":
+            loss = nn.functional.smooth_l1_loss(current_q, targets)
+        else:
+            loss = nn.functional.mse_loss(current_q, targets)
 
         self.optimizer.zero_grad()
         loss.backward()

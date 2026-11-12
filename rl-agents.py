@@ -58,11 +58,45 @@ class ActorCritic(nn.Module):
         return torch.distributions.Categorical(logits=logits), self.critic(state).squeeze(-1)
 
 
+class RunningStats:
+    """Running mean and variance of a stream of values (batch-merged Welford), for PPO value normalisation."""
+
+    def __init__(self):
+        self.count, self.mean, self.var = 1e-4, 0.0, 1.0
+
+    def update(self, x):
+        x = np.asarray(x, dtype=np.float64)
+        n, m, v = len(x), float(x.mean()), float(x.var())
+        delta, total = m - self.mean, self.count + n
+        self.var = (self.var * self.count + v * n + delta * delta * self.count * n / total) / total
+        self.mean += delta * n / total
+        self.count = total
+
+    @property
+    def std(self):
+        return math.sqrt(self.var) + 1e-8
+
+
 class PPOAgent:
     def __init__(self, learning_rate=3e-4, gamma=0.99, gae_lambda=0.95, clip=0.2, epochs=4, batch_size=64,
                  rollout_length=512, entropy_coef=0.01, value_coef=0.5, max_grad_norm=0.5, hidden=(64, 64),
-                 initial_active_prob=0.5):
+                 initial_active_prob=0.5, lr_final_fraction=1.0, anneal_updates=0, target_kl=0.0,
+                 value_norm=False, value_clip=False):
         self.gamma, self.gae_lambda, self.clip = gamma, gae_lambda, clip
+
+        # v21 options (equal tuning care for PPO; all off by default = the v20 PPO):
+        # - learning-rate anneal: linear from learning_rate to learning_rate * lr_final_fraction over anneal_updates
+        #   policy updates (1.0 = constant), so late updates make small, stable changes;
+        # - KL early stop: an update stops its remaining epochs once the policy moved more than 1.5 x target_kl
+        #   (approximate KL) away from the rollout policy (0 = off);
+        # - value normalisation: the critic learns returns scaled by their running mean / std, so its targets stay
+        #   about 1 whatever the reward size;
+        # - value clipping: the critic's prediction may move at most `clip` from its rollout value per update.
+        self.base_lr, self.lr_final_fraction, self.anneal_updates = learning_rate, lr_final_fraction, anneal_updates
+        self.target_kl, self.value_norm, self.value_clip = target_kl, value_norm, value_clip
+        self.return_stats = RunningStats()
+        self.updates = 0
+        self.kl_stops = 0
         self.epochs, self.batch_size, self.rollout_length = epochs, batch_size, rollout_length
         self.entropy_coef, self.value_coef, self.max_grad_norm = entropy_coef, value_coef, max_grad_norm
         self.online_network = ActorCritic(hidden=hidden)
@@ -101,18 +135,35 @@ class PPOAgent:
                                           np.asarray(action_mask, dtype=np.float32), np.asarray(next_action_mask, dtype=np.float32)))
         self.samples += 1
 
+    def _set_learning_rate(self):
+        """v21 linear LR anneal (no change when lr_final_fraction is 1 or anneal_updates is 0)."""
+        if getattr(self, 'anneal_updates', 0) <= 0 or getattr(self, 'lr_final_fraction', 1.0) == 1.0:
+            return
+        progress = min(1.0, self.updates / self.anneal_updates)
+        lr = self.base_lr * (1 - progress * (1 - self.lr_final_fraction))
+        for group in self.optimizer.param_groups:
+            group['lr'] = lr
+
+    def _value(self, raw):
+        """Critic output -> value in reward units (undo the v21 value normalisation when it is on)."""
+        if getattr(self, 'value_norm', False):
+            return raw * self.return_stats.std + self.return_stats.mean
+        return raw
+
     def train_step(self):
         if len(self.replay_buffer) < self.rollout_length:
             return None
+        self._set_learning_rate()
         states, actions, rewards, next_states, dones, masks, next_masks = map(np.asarray, zip(*self.replay_buffer.buffer))
         s = torch.as_tensor(states, dtype=torch.float32)
         a = torch.as_tensor(actions, dtype=torch.long)
         m = torch.as_tensor(masks > 0.5)
         with torch.no_grad():
-            dist, values = self.online_network(s, m)
+            dist, raw_values = self.online_network(s, m)
             old_logp = dist.log_prob(a)
-            _, next_values = self.online_network(torch.as_tensor(next_states, dtype=torch.float32),
-                                                 torch.as_tensor(next_masks > 0.5))
+            _, raw_next = self.online_network(torch.as_tensor(next_states, dtype=torch.float32),
+                                              torch.as_tensor(next_masks > 0.5))
+            values, next_values = self._value(raw_values), self._value(raw_next)
         rewards_t = torch.as_tensor(rewards, dtype=torch.float32)
         dones_t = torch.as_tensor(dones, dtype=torch.float32)
         # GAE; done (end of episode) stops bootstrapping, as for DDQN.
@@ -124,14 +175,42 @@ class PPOAgent:
             adv[t] = running
         returns = adv + values
         adv = (adv - adv.mean()) / (adv.std() + 1e-8)
+
+        # Critic targets: the returns, or with value normalisation the returns scaled by the updated running stats
+        # (the rollout values are re-expressed on the same scale for value clipping).
+        value_norm = getattr(self, 'value_norm', False)
+        if value_norm:
+            self.return_stats.update(returns.numpy())
+            mean, std = self.return_stats.mean, self.return_stats.std
+            targets, old_v = (returns - mean) / std, (values - mean) / std
+        else:
+            targets, old_v = returns, values
+
         losses = []
         n = len(deltas)
+        target_kl = getattr(self, 'target_kl', 0.0)
+        stop = False
         for _ in range(self.epochs):
             for idx in torch.randperm(n).split(self.batch_size):
                 dist, v = self.online_network(s[idx], m[idx])
-                ratio = (dist.log_prob(a[idx]) - old_logp[idx]).exp()
+                logp = dist.log_prob(a[idx])
+                ratio = (logp - old_logp[idx]).exp()
+
+                # v21 KL early stop: skip the rest of this update once the policy has moved too far.
+                if target_kl > 0:
+                    with torch.no_grad():
+                        approx_kl = float(((ratio - 1) - (logp - old_logp[idx])).mean())
+                    if approx_kl > 1.5 * target_kl:
+                        stop = True
+                        self.kl_stops += 1
+                        break
+
                 policy_loss = -torch.min(ratio * adv[idx], ratio.clamp(1 - self.clip, 1 + self.clip) * adv[idx]).mean()
-                value_loss = nn.functional.mse_loss(v, returns[idx])
+                if getattr(self, 'value_clip', False):
+                    v_clipped = old_v[idx] + (v - old_v[idx]).clamp(-self.clip, self.clip)
+                    value_loss = torch.max((v - targets[idx]) ** 2, (v_clipped - targets[idx]) ** 2).mean()
+                else:
+                    value_loss = nn.functional.mse_loss(v, targets[idx])
                 loss = policy_loss + self.value_coef * value_loss - self.entropy_coef * dist.entropy().mean()
                 self.optimizer.zero_grad()
                 loss.backward()
@@ -141,8 +220,11 @@ class PPOAgent:
                 self.optimizer.step()
                 self.training_steps += 1
                 losses.append(float(loss.item()))
+            if stop:
+                break
         self.replay_buffer.buffer.clear()
-        return float(np.mean(losses))
+        self.updates = getattr(self, 'updates', 0) + 1
+        return float(np.mean(losses)) if losses else 0.0
 
 
 # ============================================================

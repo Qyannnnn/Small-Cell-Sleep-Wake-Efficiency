@@ -41,6 +41,20 @@ v17 : v16 with the MBS send budget scaled to the traffic (2 packets per 1 ms ste
 v19 : v17 with FIXED users (supervisor layout, 4 Nov 2026): 10, 10, 10, 7, 5 UEs per SBS (42) at the positions in
       layouts/v19-ue-positions.csv (distances spread evenly over 10-100 m, each UE nearest its own SBS), the same in
       every episode (results/topology-v19_20261104-1106/topology.png). Traffic per SBS = load * count_i / 40, as v17.
+v21 : v19 with realistic SINR (supervisor, 10 Nov 2026: classes excellent >= 20 dB, good 13-20, fair 0-13, poor < 0;
+      v19 users saw 40-80 dB). Same 42 users and directions, pulled in to 10-50 m from their SBS
+      (layouts/v21-ue-positions-50m.csv), 1x1 antennas (no 4x4 beamforming gain), all users indoor (3GPP O2I, low-loss
+      walls). Always ACTIVE network SINR 23-28 dB (mostly excellent, some good / fair) and drop 1.4 / 3.4 / 6.3% at load 1
+      on three seeds (results/calibration-v21-confirm50_20261112-1815); 10-60 m and 10-100 m lost too many packets
+      (results/calibration-v21-layout_20261112-1715, -confirm_20261112-1745). Traffic unchanged, so lambda_max 5 and
+      R_ref 26 Mbps are kept; state SINR scale 10-40 dB (per-SBS state SINR p1 10, p5 21, p50 29, p95 34, p99 37 dB).
+      MBS at 43 dBm (user OK 12 Nov; 23 dBm before): at 23 dBm indoor users got about -1 dB from the MBS and an all-asleep
+      network lost 47% even at load 0.1, so sleeping could never pay. At 43 dBm (own 3.6 GHz carrier, no SBS
+      interference) all-asleep loses 0 / 0 / 3.2 / 48% at loads 0.1 / 0.3 / 0.5 / 1 (v17: 0% at 0.3, 41% at 1.0);
+      served SINR (SBS link while serving, MBS link while asleep) 23.2 dB Always ACTIVE, 21.7 dB all asleep
+      (results/check-v21-served-sinr_20261112-1720).
+      Reward in real units (--reward-mode real, real_reward.py; user OK 12 Nov): W saved, Mbps, % dropped, delay ms and
+      switches times weight x 400 / full size, same weights 1 2 3 2 0.2 -> about -100..-300 to +300..+400 per step.
 """
 from pathlib import Path
 
@@ -92,6 +106,18 @@ ENVS = {
         '--ue-traffic-ref', '40', '--traffic-ref', '5', '--r-ref-mbps', '26', '--sinr-min-db', '30', '--sinr-max-db', '70',
         '--mbs-packets-per-step', '2', '--mbs-capacity', '20',
         '--weights', '1', '2', '3', '2', '0.2']),
+
+    # v21 (supervisor 10 Nov): the v19 network with realistic SINR. Users pulled in to 10-50 m, 1x1 antennas,
+    # all users indoor with low-loss walls; state SINR scale 10-40 dB; MBS 43 dBm. Traffic, MBS budget and weights as v19
+    # Reward in real units (real_reward.py), same weights for every agent; agents learn from reward / 400
+    # (--learn-reward-scale 0.0025, about the CP2 size they were tuned on), results show the real reward.
+    'v21': dict(sbs=5, random_ues=False, ue_scaled=True, args=[
+        '--backend', 'nr', '--agents', '5', '--sbs', '5', '--ues-per-sbs', '2', '--steps', '128', '--mbs-offload',
+        '--ue-positions', str(HERE / 'layouts' / 'v21-ue-positions-50m.csv'),
+        '--antenna-side', '1', '--indoor-share', '1', '--o2i-low-loss-share', '1',
+        '--ue-traffic-ref', '40', '--traffic-ref', '5', '--r-ref-mbps', '26', '--sinr-min-db', '10', '--sinr-max-db', '40',
+        '--mbs-packets-per-step', '2', '--mbs-capacity', '20', '--mbs-tx-power-dbm', '43',
+        '--weights', '1', '2', '3', '2', '0.2', '--reward-mode', 'real', '--learn-reward-scale', '0.0025']),
 }
 
 

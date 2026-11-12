@@ -3,6 +3,7 @@ import argparse,csv,importlib.util,json,os,random,select,subprocess,time,signal,
 from pathlib import Path
 import numpy as np
 import torch
+import real_reward
 ROOT=Path(__file__).resolve().parents[2]
 HERE=Path(__file__).resolve().parent
 spec=importlib.util.spec_from_file_location('ddqn',HERE/'ddqn-agent.py')
@@ -72,6 +73,7 @@ def main():
     ap.add_argument('--ue-traffic-ref',type=float,default=10,help='Random layout: UEs at which an SBS offers the reference load (more UEs, more traffic)')
     ap.add_argument('--indoor-share',type=float,default=0,help='Share of indoor (O2I) UE links with 3GPP building penetration loss (0 = all outdoor, as up to v9)')
     ap.add_argument('--o2i-low-loss-share',type=float,default=1,help='Share of indoor links with the low-loss building model')
+    ap.add_argument('--antenna-side',type=int,default=4,help='v21: antenna array side of every gNB and UE (4 = 4x4, used up to v20; 1 = no beamforming gain)')
     ap.add_argument('--traffic-ref',type=float,default=15,help='CP2 traffic reference lambda_max, packets per step (v9 layout: 15)')
     ap.add_argument('--r-ref-mbps',type=float,default=75,help='CP2 throughput reference R_ref in Mbps, also the full-load point of the SBS power model (v9 layout: 75)')
     ap.add_argument('--sinr-min-db',type=float,default=40,help='CP2 SINR normalisation lower bound, dB (v9 layout: 40)')
@@ -96,6 +98,8 @@ def main():
     ap.add_argument('--max-wall-seconds',type=float,default=1800)
     ap.add_argument('--epsilon-horizon',type=int,default=20000)
     ap.add_argument('--weights',type=float,nargs=5,default=[1,1,3,1,.2])
+    ap.add_argument('--reward-mode',choices=['cp2','real'],default='cp2',help='v21: cp2 = 0-1 CP2 terms (up to v20); real = the same terms in real units x fixed multipliers (real_reward.py)')
+    ap.add_argument('--learn-reward-scale',type=float,default=1.0,help='v21: agents learn from reward x this (real-unit reward / 400 = about the CP2 size the agents were tuned on); logs and results keep the real reward. Training only (accepted and ignored by evaluation and baseline scripts)')
     ap.add_argument('--checkpoint-dir', type=str, required=True)
     ap.add_argument('--trace',type=Path,help='Real-traffic CSV (prepare-milan.py): one episode per row with per-SBS loads sbs0..sbsN')
     ap.add_argument('--trace-rows',default='',help='Optional row range start:end of the trace')
@@ -140,7 +144,7 @@ def main():
     initial=[torch.cat([p.detach().flatten() for p in a.online_network.parameters()]).clone() for a in agents]
     cfg=vars(args).copy(); cfg['output']=str(out); cfg['trace']=str(args.trace) if args.trace else None; cfg.update(traffic_reference_packets=args.traffic_ref,ema_alpha=.3,throughput_reference_mbps=args.r_ref_mbps,max_delay_s=.05,queue_capacity_packets=100,interval_s=.001,transition_power_w=11.7,sinr_normalization=f'CP2: mean linear SINR over SBS UEs -> dB -> clip((dB-gamma_min)/(gamma_max-gamma_min)); gamma_min={args.sinr_min_db:g}, gamma_max={args.sinr_max_db:g} dB measured (CP2 gives none)',sinr_min_db=args.sinr_min_db,sinr_max_db=args.sinr_max_db,mbs_free_capacity='CP2: max(0,C_max-C_used)/C_max per interval; 0 without MBS offload',state_layout='traffic,buffer,sinr,one-hot ACTIVE/SM1/SM2/SM3,dwell,transition,mbs_free',reward_terms='CP2 Table 5: E=(P_active-P)/P_active with P_active=22.7W; R=min(1,Mbps/R_ref); L=drops/max(1,served+drops); D=min(1,mean delay/D_max); C=1 if a transition is initiated',input_dim=ddqn.STATE_DIM,output_dim=4,hidden=saved_cfg.get('hidden',[64,64]),algo=algo,transport='ns3-gym' if args.transport=='gym' else 'live ns-3 stdio',torch_version=str(torch.__version__),scheduler=args.scheduler)
     (out/'config.json').write_text(json.dumps(cfg,indent=2))
-    fields=['episode','step','global_step','agent','action','reward','energy','throughput','loss_component','delay','switching','epsilon','loss','replay_size','optimizer_updates','sinr_db','sinr_samples','delivered_packets','arrivals','drops','waiting','power_w','queue_start','delivered_delay_sum_s','waiting_age_sum_s','transition_s','sbs_buffer','switch_initiated','overflow','expiry']
+    fields=['episode','step','global_step','agent','action','reward','energy','throughput','loss_component','delay','switching','epsilon','loss','replay_size','optimizer_updates','sinr_db','sinr_samples','delivered_packets','arrivals','drops','waiting','power_w','queue_start','delivered_delay_sum_s','waiting_age_sum_s','transition_s','sbs_buffer','switch_initiated','overflow','expiry','served_sinr_db','served_ues','r_energy','r_throughput','r_loss','r_delay','r_switching']
     stepfile=(out/'steps.csv').open('w'); writer=csv.DictWriter(stepfile,fieldnames=fields,extrasaction='ignore'); writer.writeheader()
     aggfile=(out/'fedavg.jsonl').open('w')
     transitions=(out/'transitions.jsonl').open('w')
@@ -173,6 +177,7 @@ def main():
 
         if args.traffic_scale != 1: command.append(f'--trafficScale={args.traffic_scale:g}')
         if args.indoor_share: command += [f'--indoorShare={args.indoor_share}',f'--o2iLowLossShare={args.o2i_low_loss_share}']
+        if args.antenna_side != 4: command.append(f'--antennaSide={args.antenna_side}')
         command += [f'--{k}={v}' for k, v, d in [('trafficRef',args.traffic_ref,15),('rRefMbps',args.r_ref_mbps,75),('sinrMinDb',args.sinr_min_db,40),('sinrMaxDb',args.sinr_max_db,80)] if v != d]
         if args.scheduler != 'tdma-rr': command.append(f'--scheduler={args.scheduler}')
         if args.sbs_bandwidth_mhz != 20: command.append(f'--sbsBandwidthMhz={args.sbs_bandwidth_mhz:g}')
@@ -228,7 +233,9 @@ def main():
             if not np.isfinite(terms).all() or np.any(terms<0) or np.any(terms>1): raise ValueError('reward component bounds')
             global_step+=1
             for i,a in enumerate(agents):
-              t=terms[i]; w=args.weights; reward=float(w[0]*t[0]+w[1]*t[1]-w[2]*t[2]-w[3]*t[3]-w[4]*t[4])
+              # Reward of SBS i (real_reward.py: cp2 = 0-1 CP2 terms, real = v21 real units); parts = signed points per term.
+              t=terms[i]; parts=real_reward.reward_parts(args.reward_mode,t,nxt['metrics'][i],args.weights,args.r_ref_mbps)
+              reward=float(sum(parts))
               pass  # Evaluation: do not store training transitions
               loss=None; rewards[i]+=reward
               if loss is not None:
@@ -237,7 +244,7 @@ def main():
               metrics=nxt['metrics'][i]
               energy[i]+=metrics['power_w']*.001;delivered[i]+=metrics['delivered_packets'];drops[i]+=metrics['drops'];arrivals[i]+=metrics['arrivals'];delay_sum[i]+=metrics['delivered_delay_sum_s'];action_counts[i,actions[i]]+=1
               transitions.write(json.dumps(dict(episode=ep,step=step+1,agent=i,state=states[i].tolist(),action=int(actions[i]),mask=masks[i].tolist(),components=dict(zip(['energy','throughput','loss','delay','switching'],map(float,t))),reward=reward,next_state=ns[i].tolist(),next_mask=nm[i].tolist(),done=bool(nxt['done']),metrics=metrics,modeled_energy_j=float(metrics['power_w'])*.001,training_loss=loss,optimizer_updates=a.training_steps))+'\n')
-              writer.writerow(dict(episode=ep,step=step+1,global_step=global_step,agent=i,action=actions[i],reward=reward,energy=t[0],throughput=t[1],loss_component=t[2],delay=t[3],switching=t[4],epsilon=a.epsilon,loss='' if loss is None else loss,replay_size=len(a.replay_buffer),optimizer_updates=a.training_steps,**metrics))
+              writer.writerow(dict(episode=ep,step=step+1,global_step=global_step,agent=i,action=actions[i],reward=reward,energy=t[0],throughput=t[1],loss_component=t[2],delay=t[3],switching=t[4],epsilon=a.epsilon,loss='' if loss is None else loss,replay_size=len(a.replay_buffer),optimizer_updates=a.training_steps,**metrics,**{f'r_{n}':v for n,v in zip(real_reward.NAMES,parts)}))
             if args.fedavg_interval and global_step%args.fedavg_interval==0 and len(agents)>1:
               counts=[len(a.replay_buffer) for a in agents]; changes=fedavg(agents,counts)
               aggfile.write(json.dumps(dict(step=global_step,counts=counts,parameter_l1_changes=changes))+'\n'); aggfile.flush()

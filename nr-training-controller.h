@@ -38,6 +38,13 @@ class NrTrainingController {
  // Per-UE linear SINR samples in the current interval, and the latest per-UE interval mean.
  std::vector<double> ueSinrSum,ueSinrLast;
  std::vector<uint32_t> ueSinrCount;
+
+ // v21 served SINR (reporting only, not part of the CP2 state): the SINR of the link that actually serves each UE.
+ // While its SBS can serve, that is the SBS link; while the SBS sleeps or switches, the UE is served by the MBS,
+ // so the MBS-link SINR is used. Same bookkeeping as above: interval mean, the last mean is kept when no new sample.
+ std::vector<double> ueMbsSinrSum,ueMbsSinrLast,ueEpMbsSinrSum;
+ std::vector<uint32_t> ueMbsSinrCount; std::vector<uint64_t> ueEpMbsSinrCount;
+ std::vector<double> servedSinrDb; std::vector<uint32_t> servedUes;
  std::vector<bool> radioAvailable;
  std::vector<ns3::Ptr<ns3::NrGnbPhy>> phy;
  std::vector<ns3::Ptr<ns3::NrMacSchedulerNs3>> schedulers;
@@ -161,6 +168,24 @@ private:
    }
    sinrLinear[i]=measured?sum/measured:0;
   }
+  UpdateServedSinr();
+ }
+
+ // v21 served SINR per SBS = mean over its UEs of each UE's serving-link SINR in dB (SBS link if the SBS can serve,
+ // MBS link otherwise). UEs without any sample on their serving link yet are left out (servedUes counts the rest).
+ // Network SINR = mean over all served UEs = sum(servedSinrDb * servedUes) / sum(servedUes), done in Python.
+ void UpdateServedSinr() {
+  for(uint32_t ue=0;ue<totalUes;ue++)
+   if(ueMbsSinrCount[ue]) {ueMbsSinrLast[ue]=ueMbsSinrSum[ue]/ueMbsSinrCount[ue];ueMbsSinrSum[ue]=0;ueMbsSinrCount[ue]=0;}
+
+  for(uint32_t i=0;i<n;i++) {
+   double sumDb=0; uint32_t counted=0;
+   for(uint32_t ue=ueStart[i];ue<ueStart[i]+ueCount[i];ue++) {
+    const double linear=radioAvailable[i]?ueSinrLast[ue]:ueMbsSinrLast[ue];
+    if(linear>0) {sumDb+=10*std::log10(linear);++counted;}
+   }
+   servedSinrDb[i]=counted?sumDb/counted:0; servedUes[i]=counted;
+  }
  }
  // CP2 state, section 3.4.1. Mode, dwell and transition come from the ASM model.
  std::vector<float> AgentState(uint32_t i) const {
@@ -190,7 +215,7 @@ private:
    auto c=Components(i);for(uint32_t j=0;j<5;j++) {if(i||j)output<<',';output<<c[j];}
   }
   output<<"],\"metrics\":[";
-  for(uint32_t i=0;i<n;i++) { if(i)output<<','; const auto& s=stats[i]; output<<"{\"sinr_db\":"<<(sinrLinear[i]>0?std::to_string(10*std::log10(sinrLinear[i])):"null")<<",\"sinr_samples\":"<<sinrSamples[i]<<",\"delivered_packets\":"<<s.delivered<<",\"sbs_delivered_packets\":"<<s.sbsDelivered<<",\"mbs_delivered_packets\":"<<s.mbsDelivered<<",\"radio_available\":"<<(radioAvailable[i]?1:0)<<",\"arrivals\":"<<s.arrivals<<",\"drops\":"<<s.overflow+s.expiry<<",\"overflow\":"<<s.overflow<<",\"expiry\":"<<s.expiry<<",\"waiting\":"<<Backlog(i)<<",\"sbs_buffer\":"<<SbsBuffer(i)<<",\"power_w\":"<<power[i]<<",\"queue_start\":"<<s.start<<",\"delivered_delay_sum_s\":"<<s.delaySum<<",\"waiting_age_sum_s\":"<<WaitingAge(i)<<",\"transition_s\":"<<fsm.GetSbs(i).transitionTimeThisStep<<",\"switch_initiated\":"<<switchingCost[i]<<'}'; }
+  for(uint32_t i=0;i<n;i++) { if(i)output<<','; const auto& s=stats[i]; output<<"{\"sinr_db\":"<<(sinrLinear[i]>0?std::to_string(10*std::log10(sinrLinear[i])):"null")<<",\"sinr_samples\":"<<sinrSamples[i]<<",\"delivered_packets\":"<<s.delivered<<",\"sbs_delivered_packets\":"<<s.sbsDelivered<<",\"mbs_delivered_packets\":"<<s.mbsDelivered<<",\"radio_available\":"<<(radioAvailable[i]?1:0)<<",\"arrivals\":"<<s.arrivals<<",\"drops\":"<<s.overflow+s.expiry<<",\"overflow\":"<<s.overflow<<",\"expiry\":"<<s.expiry<<",\"waiting\":"<<Backlog(i)<<",\"sbs_buffer\":"<<SbsBuffer(i)<<",\"power_w\":"<<power[i]<<",\"queue_start\":"<<s.start<<",\"delivered_delay_sum_s\":"<<s.delaySum<<",\"waiting_age_sum_s\":"<<WaitingAge(i)<<",\"transition_s\":"<<fsm.GetSbs(i).transitionTimeThisStep<<",\"switch_initiated\":"<<switchingCost[i]<<",\"served_sinr_db\":"<<(servedUes[i]?std::to_string(servedSinrDb[i]):"null")<<",\"served_ues\":"<<servedUes[i]<<'}'; }
   output<<"],\"totals\":{\"generated\":"<<totalGenerated<<",\"delivered\":"<<totalDelivered<<",\"dropped\":"<<totalDropped<<",\"waiting\":"<<pending.size()<<",\"late_rx_ignored\":"<<late<<"},\"mbs\":{\"enabled\":"<<(mbsQueue?"true":"false")<<",\"admitted\":"<<mbsAdmitted<<",\"eligible_arrivals\":"<<mbsEligible<<",\"send_attempts\":"<<mbsAttempts<<",\"send_accepted\":"<<mbsAccepted<<",\"delivered\":"<<mbsDelivered<<",\"expired\":"<<mbsExpired<<",\"occupancy\":"<<(mbsQueue?mbsQueue->Occupancy():0)<<",\"queue_waiting\":"<<(mbsQueue?mbsQueue->Waiting():0)<<",\"free_fraction\":"<<MbsFree()<<",\"radio_frames\":"<<mbsRadioFrames<<",\"modeled_power_w\":"<<mbsPower<<",\"modeled_energy_j\":"<<mbsEnergy<<"}}";
   snapshot=output.str().substr(5);
   if(gym) gym->NotifyCurrentState(); else std::cout<<output.str()<<std::endl;
@@ -240,9 +265,11 @@ public:
   if(enabled)mbsQueue=std::make_unique<MbsAdmissionQueue>(n,capacity);
  }
  void MbsRadio(ns3::Ptr<const ns3::PacketBurst> burst,ns3::Time duration) {++mbsRadioFrames;if(diagnostics)diagnostics->Radio(n,burst,duration,true,23.0);}
- // MBS-link SINR is diagnostic only; CP2 state SINR is the SBS-to-UE SINR.
+ // MBS-to-UE data SINR. Not in the CP2 state (that is the SBS-to-UE SINR); v21 uses it for the served SINR of UEs
+ // whose SBS is asleep or switching (reporting only).
  void MbsSinr(uint32_t ue,uint16_t cell,uint16_t rnti,double linear,uint16_t bwp,uint8_t stream) {
   if(diagnostics)diagnostics->Sinr(ue,ueSbs[ue],cell,rnti,linear,bwp,stream);
+  if(linear>0) {ueMbsSinrSum[ue]+=linear;++ueMbsSinrCount[ue];ueEpMbsSinrSum[ue]+=linear;++ueEpMbsSinrCount[ue];}
  }
  void ConfigureDiagnostics(const std::string& prefix) { diagnostics=std::make_unique<NrPacketDiagnostics>(prefix); }
  bool HasDiagnostics() const { return bool(diagnostics); }
@@ -259,12 +286,16 @@ public:
   for(uint32_t i=0;i<n;i++) {NS_ABORT_MSG_IF(!counts[i],"every SBS needs a UE");ueStart.push_back(totalUes);totalUes+=counts[i];for(uint32_t k=0;k<counts[i];k++)ueSbs.push_back(i);}
   ueSinrSum.assign(totalUes,0);ueSinrLast.assign(totalUes,0);ueSinrCount.assign(totalUes,0);
   ueEpSinrSum.assign(totalUes,0);ueEpSinrCount.assign(totalUes,0);ueDelivered.assign(totalUes,0);ueDropped.assign(totalUes,0);
+  ueMbsSinrSum.assign(totalUes,0);ueMbsSinrLast.assign(totalUes,0);ueMbsSinrCount.assign(totalUes,0);
+  ueEpMbsSinrSum.assign(totalUes,0);ueEpMbsSinrCount.assign(totalUes,0);
+  servedSinrDb.assign(n,0);servedUes.assign(n,0);
  }
  // One line per UE at the end of the episode: mean SINR (dB of the episode's linear mean), delivered and dropped packets.
  void ReportUes() const {
   for(uint32_t ue=0;ue<totalUes;ue++)
    std::cerr<<"UE_SUMMARY ue="<<ue<<" sbs="<<ueSbs[ue]<<" sinr_db="<<(ueEpSinrCount[ue]?10*std::log10(ueEpSinrSum[ue]/ueEpSinrCount[ue]):-999)
-            <<" delivered="<<ueDelivered[ue]<<" dropped="<<ueDropped[ue]<<'\n';
+            <<" delivered="<<ueDelivered[ue]<<" dropped="<<ueDropped[ue]
+            <<" mbs_sinr_db="<<(ueEpMbsSinrCount[ue]?10*std::log10(ueEpMbsSinrSum[ue]/ueEpMbsSinrCount[ue]):-999)<<'\n';
  }
  void SetSbsLoads(const std::vector<double>& loads) {
   NS_ABORT_MSG_IF(!loads.empty()&&loads.size()!=n,"sbsLoads needs one value per SBS");

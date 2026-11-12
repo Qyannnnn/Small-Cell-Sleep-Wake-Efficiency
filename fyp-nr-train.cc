@@ -535,7 +535,8 @@ int main(int argc,char** argv) {
     }
     if(controller.HasDiagnostics())for(uint32_t i=0;i<numSbs;i++) {
         bool connected=nrHelper->GetScheduler(gnbNetDev.Get(i+1),0)->TraceConnectWithoutContext("DlTbGrant",MakeBoundCallback(+[](fyp::NrTrainingController* c,uint32_t s,uint16_t r,uint8_t stream,uint8_t mcs,uint32_t rbg,uint32_t bytes,bool rejected){c->Grant(s,r,stream,mcs,rbg,bytes,rejected);},&controller,i));
-        NS_ABORT_MSG_IF(!connected,"Cannot connect candidate TB grant diagnostic");
+        // v21: the grant trace is optional (it is missing on the MBS-offload layout); the other diagnostics still run.
+        if(!connected) std::cerr<<"DIAG_NOTE sbs="<<i<<" candidate TB grant trace not available, grants.csv stays empty\n";
     }
     if(controller.HasDiagnostics())for(uint32_t i=0;i<numSbs;i++) {
         auto spectrum=nrHelper->GetGnbPhy(gnbNetDev.Get(i+1),0)->GetSpectrumPhy(0);
