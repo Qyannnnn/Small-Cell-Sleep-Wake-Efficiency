@@ -16,6 +16,7 @@ Presets (the searched values and rules of each grid, kept so every grid stays re
       every seed, load 1.5 within +2 points of always ACTIVE
   v6ppo  PPO only, w_L in {1, 2} (below the CP2 default 3), otherwise as v5 (run with --algos ppo)
   v9  8 settings per agent x w_L {3, 6} x 3 seeds, v5 rules; rank each w_L with --only w_loss=<W> (shared reward)
+  v21 8 settings per agent x 3 seeds (equal tuning budget, supervisor 10 Nov), real-unit reward, v19 rules
 
 Outputs (OUT): <algo>/<combo>/seed<s>/ runs, ranking.json, ranking.csv, ranking.txt, best.json, grid_search.png.
 best.json is read by run-final-experiment.py --grid-dir.
@@ -128,12 +129,31 @@ PRESETS = {
         weights=['1', '2', '3', '2', '0.2'],
         seeds=['13', '10013', '20013'], val_loads=['0.1', '0.3', '0.7', '1', '1.5'], select=['0.1', '0.3', '0.7', '1'], robust='1.5',
         tau=0.05, robust_margin=0.05, rule='reward-every-seed-every-load'),
+
+    # v21 (run with --env v21 --fedavg-interval 2000, user OK 12 Nov): the same tuning budget for every agent, 8 settings
+    # x 3 seeds x the same episodes. DDQN: lr x exploration length x TD loss (MSE / Huber). PPO: lr x entropy x the v21
+    # PPO options off / on (LR anneal to 10%, KL stop 0.02, value normalisation + clipping). PPO lr 0.001 / 0.0003
+    # (0.0001 stayed always ACTIVE in grid-v19ppo). Q-learning: alpha x exploration length. Fixed as v20: DDQN and Q
+    # n-step 16, DDQN target sync 500 (v19 best), PPO blocks of 500 steps (FedAvg falls at a block end), every
+    # federated agent starts from the same model. Rules = v19 (drop <= 5% every seed every load, highest validation reward).
+    'v21': dict(
+        grids={'ddqn': {'lr': ['0.001', '0.0005'], 'epsilon_horizon': ['20000', '40000'], 'loss': ['mse', 'huber']},
+               'ppo': {'lr': ['0.001', '0.0003'], 'entropy': ['0.01', '0.001'], 'ppo_v21': ['off', 'on']},
+               'qlearning': {'alpha': ['0.05', '0.1', '0.3', '0.5'], 'epsilon_horizon': ['20000', '40000']}},
+        fixed={'ddqn': {'gamma': '0.99', 'n_step': '16', 'target_sync': '500'}, 'ppo': {'gamma': '0.99', 'rollout': '500'},
+               'qlearning': {'gamma': '0.99', 'n_step': '16'}},
+        extra=['--fed-same-init'],
+        weights=['1', '2', '3', '2', '0.2'],
+        seeds=['13', '10013', '20013'], val_loads=['0.1', '0.3', '0.7', '1', '1.5'], select=['0.1', '0.3', '0.7', '1'], robust='1.5',
+        tau=0.05, robust_margin=0.05, rule='reward-every-seed-every-load'),
 }
 # Grid name -> trainer option ('w_loss' becomes the third reward weight).
 FLAG = {'lr': '--lr', 'alpha': '--lr', 'gamma': '--gamma', 'epsilon_horizon': '--epsilon-horizon', 'target_sync': '--target-sync',
-        'rollout': '--ppo-rollout', 'entropy': '--ppo-entropy', 'n_step': '--n-step'}
+        'rollout': '--ppo-rollout', 'entropy': '--ppo-entropy', 'n_step': '--n-step', 'loss': '--ddqn-loss'}
+# Switch-type settings: one searched value stands for several trainer flags (v21 PPO options off / on).
+EXPAND = {'ppo_v21': {'off': [], 'on': ['--ppo-lr-final', '0.1', '--ppo-target-kl', '0.02', '--ppo-value-norm', '--ppo-value-clip']}}
 SHORT = {'lr': 'lr', 'alpha': 'a', 'gamma': 'g', 'epsilon_horizon': 'ke', 'target_sync': 'kt', 'rollout': 'ro', 'entropy': 'ent', 'w_loss': 'wl',
-         'n_step': 'n'}
+         'n_step': 'n', 'loss': 'loss', 'ppo_v21': 'x'}
 # Fixed for every agent in every preset.
 BASE = {'ddqn': ['--batch-size', '64', '--replay-capacity', '25000', '--hidden', '64', '64', '--warmup-active-episodes', '20',
                  '--explore-active-prob', '0.5'],
@@ -182,9 +202,11 @@ def cli(algo, params):
     weights = list(P.get('weights', CP2_WEIGHTS))
     if 'w_loss' in allp:
         weights[2] = allp['w_loss']
-    out = ['--algo', algo, *BASE[algo], '--weights', *weights]
+    out = ['--algo', algo, *BASE[algo], '--weights', *weights, *P.get('extra', [])]
     for k, v in allp.items():
-        if k != 'w_loss':
+        if k in EXPAND:
+            out += EXPAND[k][v]
+        elif k != 'w_loss':
             out += [FLAG[k], v]
     return out
 
@@ -201,7 +223,9 @@ def run_dir(algo, name, seed):
 CFG_KEY = {'--algo': 'algo', '--lr': 'lr', '--gamma': 'gamma', '--epsilon-horizon': 'epsilon_horizon', '--target-sync': 'target_sync',
            '--ppo-rollout': 'ppo_rollout', '--ppo-entropy': 'ppo_entropy', '--batch-size': 'batch_size', '--replay-capacity': 'replay_capacity',
            '--warmup-active-episodes': 'warmup_active_episodes', '--explore-active-prob': 'explore_active_prob', '--hidden': 'hidden',
-           '--weights': 'weights', '--n-step': 'n_step'}
+           '--weights': 'weights', '--n-step': 'n_step', '--ddqn-loss': 'ddqn_loss', '--fed-same-init': 'fed_same_init',
+           '--ppo-lr-final': 'ppo_lr_final', '--ppo-target-kl': 'ppo_target_kl', '--ppo-value-norm': 'ppo_value_norm',
+           '--ppo-value-clip': 'ppo_value_clip'}
 _reusable = None
 
 
@@ -213,7 +237,14 @@ def expected_config(algo, params, seed):
             key = CFG_KEY[t]; exp[key] = []
         else:
             exp[key].append(t)
-    exp = {k: (v[0] if k == 'algo' else [float(x) for x in v] if len(v) > 1 else float(v[0])) for k, v in exp.items()}
+    def value(k, v):
+        # flag without a value = switched on; text values (algo, DDQN loss) stay text; numbers become floats
+        if not v:
+            return 1.0
+        if k in ('algo', 'ddqn_loss'):
+            return v[0]
+        return [float(x) for x in v] if len(v) > 1 else float(v[0])
+    exp = {k: value(k, v) for k, v in exp.items()}
     return dict(exp, seed=float(seed), episodes=float(args.episodes), fedavg_interval=float(args.fedavg_interval), fedavg_scope=args.fedavg_scope)
 
 
