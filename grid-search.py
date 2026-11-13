@@ -176,6 +176,9 @@ ap.add_argument('--reuse-from', nargs='*', type=Path, default=[],
                 help='Earlier grid folders: a run whose train/config.json matches a job exactly (same trainer arguments, seed, '
                      'episodes, FedAvg) is hard-linked with its validation results instead of retrained')
 ap.add_argument('--env', default='v9', choices=list(envs.ENVS), help='Simulated network set-up (envs.py)')
+ap.add_argument('--ppo-sample-actions', action='store_true',
+                help='Validate PPO with sampled actions (the policy PPO trains and is tested with); results go to '
+                     'eval-sampled-l<load>, so greedy results in eval-l<load> stay untouched')
 args = ap.parse_args()
 COMMON = envs.ENVS[args.env]['args']
 ONLY = dict(s.split('=', 1) for s in args.only)
@@ -309,9 +312,20 @@ def train(job):
     return f'{algo}/{name}/seed{seed} training exit={rc} {int(time.time() - t0)}s'
 
 
+# ---- validation folder ----
+# PPO trains with sampled actions and is tested with them (greedy PPO is a different, untrained policy), so with
+# --ppo-sample-actions its validation is sampled too and kept in its own folder next to any greedy one.
+def sampled(target):
+    return args.ppo_sample_actions and target != 'baseline' and target.relative_to(OUT).parts[0] == 'ppo'
+
+
+def eval_dir(target, load):
+    return (OUT / 'baseline' if target == 'baseline' else target) / (f'eval-sampled-l{load}' if sampled(target) else f'eval-l{load}')
+
+
 def evaluate(job):
     target, load = job  # target = a run directory (Path) or 'baseline'
-    out = (OUT / 'baseline' if target == 'baseline' else target) / f'eval-l{load}'
+    out = eval_dir(target, load)
     if finished(out):
         return None
     set_aside(out)
@@ -319,6 +333,7 @@ def evaluate(job):
         cmd = [PY, 'run-all-active-baseline.py', *COMMON, '--fixed-action', '0']
     else:
         cmd = [PY, 'evaluate-ddqn.py', *COMMON, '--checkpoint-dir', str(target / 'train')]
+        cmd += ['--sample-actions'] if sampled(target) else []
     # Validation reward is computed with the CP2 weights for every combination (comparable across w_L).
     rc = run(cmd + ['--episodes', args.val_episodes, '--load', load, '--seed', VAL_SEED, '--output', str(out)], str(out) + '.stdout')
     return f'{out.relative_to(OUT)} exit={rc}' if rc else None
@@ -352,7 +367,7 @@ def rank():
     rows = []
     for algo in args.algos:
         for name, params in combos(algo):
-            per_seed = {s: {l: metrics(run_dir(algo, name, s) / f'eval-l{l}') for l in VAL_LOADS} for s in SEEDS}
+            per_seed = {s: {l: metrics(eval_dir(run_dir(algo, name, s), l)) for l in VAL_LOADS} for s in SEEDS}
             if any(v is None for ms in per_seed.values() for v in ms.values()):
                 continue
             sel_drops = [ms[l]['drop'] for ms in per_seed.values() for l in SELECT]
@@ -416,7 +431,8 @@ def rank():
         mine = [r for r in rows if r['algo'] == algo]
         if not mine:
             continue
-        lines += ['', f'== {algo} ({len(mine)} combinations, fixed {P["fixed"][algo]}) ==',
+        how = ', validated with SAMPLED actions' if algo == 'ppo' and args.ppo_sample_actions else ''
+        lines += ['', f'== {algo} ({len(mine)} combinations, fixed {P["fixed"][algo]}{how}) ==',
                   f"{'#':>2s} {'combination':30s} {'ok':>3s} {'power W':>7s} {'drop%':>6s} {'worst%':>7s} "
                   + ' '.join(f'{"d" + l:>6s}' for l in SELECT) + f" {'+@' + ROBUST:>7s} {'val rew':>8s}"]
         for i, r in enumerate(mine, 1):
