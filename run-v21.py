@@ -247,8 +247,11 @@ def replay():
            PIPE / 'training-baseline.stdout')
 
 
+# Only the checkpoint choice gates the tests. The replay is just for the training graphs: once the choice is done, a
+# missing or cut-short replay is rerun separately (watchdog), never again here, so the tests don't wait ~3 h for it
+# and two replays never write the same folder (14 Nov).
 missing = [f'{m}-seed{s}' for m in METHODS for s in args.seeds if not finished(model_dir(m, s))]
-if missing or not (REPLAY / 'check.txt').exists():
+if missing:
     say('phase 2: checkpoint choice (PPO sampled) + always ACTIVE replay of the training episodes')
     rep = threading.Thread(target=replay)
     rep.start()
