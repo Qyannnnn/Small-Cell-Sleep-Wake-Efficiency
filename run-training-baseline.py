@@ -8,7 +8,7 @@ arrivals are identical to training (checked afterwards by comparing the arrival 
 
 Usage: python3 run-training-baseline.py --final-dir results/final-v9-wl3_<time> [--output results/training-baseline_<time>]
 Output: <output>/always-active-seed<s>/ (the usual run files) + traces/training-loads-seed<s>.csv + check.txt"""
-import argparse, csv, io, subprocess, sys, time
+import argparse, csv, io, shutil, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -59,11 +59,28 @@ def make_trace(seed):
     return path, len(loads)
 
 
+def replayed(seed):
+    """Episodes a replay finished (0 when it has no summary.json, i.e. it was cut short)."""
+    out = OUT / f'always-active-seed{seed}'
+    if not (out / 'summary.json').exists() or not (out / 'episodes.csv').exists():
+        return 0
+    return len({r['episode'] for r in csv.DictReader(open(out / 'episodes.csv'))})
+
+
+# ---- one replay ----
+# A replay cut short (no summary.json: killed by a pause, battery stop or restart) cannot resume, so it is moved to
+# <output>/incomplete/ (kept as evidence) and run again from episode 0.
 def run(seed):
     trace, n = make_trace(seed)
     out = OUT / f'always-active-seed{seed}'
     if (out / 'summary.json').exists():
         return f'seed {seed}: already done'
+    if out.exists():
+        aside = OUT / 'incomplete' / f'{out.name}_{time.strftime("%Y%m%d-%H%M%S")}'
+        aside.parent.mkdir(exist_ok=True)
+        shutil.move(str(out), str(aside))
+        if Path(str(out) + '.stdout').exists():
+            shutil.move(str(out) + '.stdout', str(aside) + '.stdout')
     t0 = time.time()
     with open(str(out) + '.stdout', 'w') as f:
         rc = subprocess.run([PY, 'run-all-active-baseline.py', *COMMON, '--fixed-action', '0', '--trace', str(trace), '--seed', seed,
@@ -90,6 +107,17 @@ say(f'always-ACTIVE replay of the training episodes of {FIN.name}, seeds {seeds}
 with ThreadPoolExecutor(args.parallel) as ex:
     for msg in ex.map(run, seeds):
         say(msg)
+
+# ---- complete or not ----
+# check.txt means "replay complete": written only when every seed replayed every training episode. Otherwise
+# check-incomplete.txt and exit 1, so nothing downstream takes a cut-short replay for a finished one.
+short = [f'seed {s}: {replayed(s)} of {make_trace(s)[1]} episodes' for s in seeds if replayed(s) < make_trace(s)[1]]
+if short:
+    (OUT / 'check-incomplete.txt').write_text('\n'.join(short) + '\n')
+    say('INCOMPLETE: ' + '; '.join(short))
+    sys.exit(1)
+(OUT / 'check-incomplete.txt').unlink(missing_ok=True)
+
 # check: identical packet arrivals per episode in training and in the replay
 lines = []
 for s in seeds:
