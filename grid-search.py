@@ -146,6 +146,17 @@ PRESETS = {
         weights=['1', '2', '3', '2', '0.2'],
         seeds=['13', '10013', '20013'], val_loads=['0.1', '0.3', '0.7', '1', '1.5'], select=['0.1', '0.3', '0.7', '1'], robust='1.5',
         tau=0.05, robust_margin=0.05, rule='reward-every-seed-every-load'),
+
+    # v21q1 (15 Nov 2026): Q-learning redone with ONE-STEP updates. With the 16-step return the table learned the
+    # value of the random exploration (results/qfix-v21_20261115-1502: n-step 16 never learns, one-step alpha 0.1
+    # reaches fed-DDQN's level). Same budget and rules as v21: alpha x exploration length, 8 settings x 3 seeds.
+    'v21q1': dict(
+        grids={'qlearning': {'alpha': ['0.05', '0.1', '0.3', '0.5'], 'epsilon_horizon': ['20000', '40000']}},
+        fixed={'qlearning': {'gamma': '0.99', 'n_step': '1'}},
+        extra=['--fed-same-init'],
+        weights=['1', '2', '3', '2', '0.2'],
+        seeds=['13', '10013', '20013'], val_loads=['0.1', '0.3', '0.7', '1', '1.5'], select=['0.1', '0.3', '0.7', '1'], robust='1.5',
+        tau=0.05, robust_margin=0.05, rule='reward-every-seed-every-load'),
 }
 # Grid name -> trainer option ('w_loss' becomes the third reward weight).
 FLAG = {'lr': '--lr', 'alpha': '--lr', 'gamma': '--gamma', 'epsilon_horizon': '--epsilon-horizon', 'target_sync': '--target-sync',
