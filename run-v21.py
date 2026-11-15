@@ -47,6 +47,7 @@ ap.add_argument('--episodes', default='600', help='Training episodes (v20: 600)'
 ap.add_argument('--checkpoint-every', default='50')
 ap.add_argument('--min-episode', default='200', help='First checkpoint considered by the checkpoint choice')
 ap.add_argument('--smoke', action='store_true', help='Pipeline test only: 2 episodes per test set / Milan day, 1 per fixed load')
+ap.add_argument('--q-n-step', default='16', help='Q-learning n-step (v21: 16; v21q1 rerun 15 Nov: 1 = one-step, see grid preset v21q1)')
 args = ap.parse_args()
 
 ENV = 'v21'
@@ -71,7 +72,7 @@ SETS = {  # name -> (v21 folder, low, high, v19 folder with the same test seeds)
 # Given to the training and to run-final-experiment.py. The grid's best.json already carries n-step 16, PPO blocks of
 # 500 and the same start model; the overrides below only make sure of it.
 V21 = ['--env', ENV, '--grid-dir', str(GRID), '--episodes', args.episodes, '--checkpoint-every', args.checkpoint_every,
-       '--q-n-step', '16', '--ppo-rollout-override', '500', '--fed-same-init']
+       '--q-n-step', args.q_n_step, '--ppo-rollout-override', '500', '--fed-same-init']
 
 PIPE.mkdir(parents=True, exist_ok=True)
 log = open(PIPE / 'chain.log', 'a')
