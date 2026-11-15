@@ -35,6 +35,9 @@ TERMS = {'r_energy': ('Energy', '#2ca02c'), 'r_throughput': ('Throughput', '#1f7
 SINR_CLASSES = [(20, 'Excellent'), (13, 'Good'), (0, 'Fair')]  # lower edge of each class; below 0 dB = Poor
 WINDOWS = {'first 50 (ep 0-49)': (0, 49), 'middle 50 (ep 275-324)': (275, 324), 'last 50 (ep 550-599)': (550, 599)}
 WARMUP = 20  # episodes of forced ACTIVE warm-up (DDQN, Q-learning)
+XLABEL = 'Training episode'
+# plot-v21-tests.py reuses these functions for the test graphs: it sets XLABEL = 'Test episode', WARMUP = 0 (no
+# shaded warm-up) and replaces smooth with the centred test-seed / Milan moving average.
 
 # The v9 moving average and seed band, shared with the earlier training graphs (plot-episode-metrics.py).
 _spec = importlib.util.spec_from_file_location('pem', HERE / 'plot-episode-metrics.py')
@@ -117,10 +120,11 @@ def figure(runs, key, ylabel, title, fname, out, pct=False, hlines=(), classes=F
             ax.axhline(yv, color='red', ls=':', lw=1.2)
             ax.text(1.0, yv, f' {lab}', color='red', va='bottom', fontsize=8, transform=ax.get_yaxis_transform())
         ax.text(1.0, 0, ' Poor', color='red', va='top', fontsize=8, transform=ax.get_yaxis_transform())
-    ax.axvspan(0, WARMUP, color='#bbbbbb', alpha=.35, lw=0, label='Warm-up')
+    if WARMUP:
+        ax.axvspan(0, WARMUP, color='#bbbbbb', alpha=.35, lw=0, label='Warm-up')
     if ylim:
         ax.set_ylim(*ylim)
-    ax.set_xlabel('Training episode')
+    ax.set_xlabel(XLABEL)
     ax.set_ylabel(ylabel)
     ax.set_title(title, fontsize=11)
     ax.grid(alpha=.3)
@@ -146,7 +150,7 @@ def reward_split(runs, out):
         ax.set_ylabel('Points (per SBS per step)')
         ax.grid(alpha=.3)
     np.atleast_1d(axes)[0].legend(fontsize=8, ncol=6, loc='upper left')
-    np.atleast_1d(axes)[-1].set_xlabel('Training episode')
+    np.atleast_1d(axes)[-1].set_xlabel(XLABEL)
     fig.suptitle('Reward split', fontsize=11)
     fig.tight_layout(rect=(0, 0, 1, 0.985))  # room for the title above the first panel
     fig.savefig(out / '08_reward_split.png', dpi=150)

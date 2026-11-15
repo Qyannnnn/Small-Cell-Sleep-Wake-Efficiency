@@ -1,0 +1,167 @@
+"""v21 test graphs and tables in the same layout as the training graphs (plot-v21-training.py), x = test episode.
+
+Test sets (every chosen model of the 5 training seeds; PPO with sampled actions; Always ACTIVE = one run, the same
+test episodes, so it is the reference for every seed):
+  1-test-seeds-random  150 test seeds, load U(0.1, 1)  -> x = test episode 0-149 (one 128 ms episode per test seed)
+  2-load0.3 / 3-load0.5 / 4-load1.0  the same 150 test seeds at a fixed load
+  5-milan  the Milan week, 7 days x 144 episodes      -> x = episode 0-1007 (day after day)
+Graphs per set (v9 look: bold = mean of the 5 seeds, band = lowest to highest seed, Always ACTIVE dashed): 01 reward
+(real units), 02 served SINR + class lines, 03/04 SBS energy / EE (% of Always ACTIVE), 05 packet drop, 06 SBS power,
+07 SBS EE, 08 reward split. Moving average CENTRED (it is not a learning curve): 11 test episodes, 7 for Milan.
+Table per set (test_tables.txt, csv/test_summary.csv): mean over all test episodes per seed, then over the 5 seeds.
+
+Usage: python3 plot-v21-tests.py --ts 20261112-2115 --out results/v21-test-graphs_<ts>"""
+import argparse
+import functools
+import importlib.util
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+HERE = Path(__file__).resolve().parent
+R = HERE / 'results'
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+# The training-graph functions, switched to test episodes (no warm-up band, own x label and moving average).
+tr = load('tr', HERE / 'plot-v21-training.py')
+pem = load('pem', HERE / 'plot-episode-metrics.py')
+tr.XLABEL, tr.WARMUP = 'Test episode', 0
+METHODS = ['fed-ddqn', 'fed-ppo', 'fed-qlearning', 'ind-ddqn']
+MILAN_DAYS = [f'2013-11-{d:02d}' for d in range(4, 11)]
+
+
+# ---- read one test set: {(method, seed): per-episode table} ----
+# A model's test folder is <method>-seed<s> (random / fixed-load sets) or <method>-seed<s>-lmilan-<day> (Milan);
+# Always ACTIVE has no training seed, so its one run is stored under every seed (same episodes and traffic).
+def read_set(folder_of, seeds):
+    runs = {}
+    for m in METHODS:
+        for s in seeds:
+            runs[(m, s)] = folder_of(f'{m}-seed{s}')
+    aa = folder_of('always-active')
+    for s in seeds:
+        runs[('always-active', s)] = aa
+    return runs
+
+
+def plain(eval_dir):
+    return lambda name: tr.per_episode(eval_dir / name)
+
+
+# Milan: the 7 days one after the other, so episode = day x 144 + episode of the day (0-1007).
+def milan(eval_dir):
+    def read(name):
+        days = []
+        for i, d in enumerate(MILAN_DAYS):
+            df = tr.per_episode(eval_dir / f'{name}-lmilan-{d}')
+            df.index = df.index + i * 144
+            days.append(df)
+        return pd.concat(days)
+    return read
+
+
+# ---- table: whole test set ----
+# Per seed the mean over all test episodes, then the mean over the 5 seeds (min-max over the seeds in brackets).
+# "episodes > 5%" = test episodes whose drop (mean of the 5 seeds) is above the 5% QoS limit.
+COLS = ['reward', 'power_w', 'drop_pct', 'ee_mbit_per_j', 'served_sinr_db', 'active_pct', *tr.TERMS]
+
+
+def table(set_name, runs):
+    rows = []
+    for m in [*METHODS, 'always-active']:
+        per_seed = {s: df[COLS].mean() for (mm, s), df in runs.items() if mm == m}
+        t = pd.DataFrame(per_seed).T
+        drop_ep = pd.concat([df['drop_pct'] for (mm, s), df in runs.items() if mm == m], axis=1).mean(axis=1)
+        row = dict(set=set_name, method=tr.LABEL[m], seeds=len(t), episodes=len(drop_ep), **t.mean().to_dict(),
+                   reward_min=t['reward'].min(), reward_max=t['reward'].max(),
+                   drop_min=t['drop_pct'].min(), drop_max=t['drop_pct'].max(),
+                   episodes_over_5pct=int((drop_ep > 5).sum()))
+        if m != 'always-active':
+            base = {s: runs[('always-active', s)][COLS].mean() for s in per_seed}
+            row['energy_pct_of_aa'] = np.mean([100 * t.loc[s, 'power_w'] / b['power_w'] for s, b in base.items()])
+            row['ee_pct_of_aa'] = np.mean([100 * t.loc[s, 'ee_mbit_per_j'] / b['ee_mbit_per_j'] for s, b in base.items()])
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def text(tab):
+    def f(v, fmt):
+        return '-' if v is None or pd.isna(v) else format(v, fmt)
+
+    lines = []
+    for set_name, part in tab.groupby('set', sort=False):
+        n = int(part['episodes'].iloc[0])
+        lines += [f'== {set_name} ({n} test episodes)',
+                  f"{'method':22s} {'reward':>22s} {'power W':>8s} {'energy %AA':>10s} {'EE Mbit/J':>9s} {'EE %AA':>7s} "
+                  f"{'drop %':>17s} {'ep >5%':>7s} {'SINR dB':>8s} {'ACTIVE %':>8s}"]
+        for _, r in part.iterrows():
+            lines.append(f"{r['method']:22s} {f(r['reward'], '7.1f')} ({f(r['reward_min'], '6.1f')}..{f(r['reward_max'], '6.1f')}) "
+                         f"{f(r['power_w'], '8.2f')} {f(r.get('energy_pct_of_aa'), '10.1f')} {f(r['ee_mbit_per_j'], '9.3f')} "
+                         f"{f(r.get('ee_pct_of_aa'), '7.1f')} {f(r['drop_pct'], '5.2f')} ({f(r['drop_min'], '4.1f')}..{f(r['drop_max'], '4.1f')}) "
+                         f"{r['episodes_over_5pct']:7d} {f(r['served_sinr_db'], '8.1f')} {f(r['active_pct'], '8.1f')}")
+        lines += ['', f"{'reward split':22s} " + ' '.join(f'{tr.TERMS[t][0]:>11s}' for t in tr.TERMS) + f" {'reward':>8s}"]
+        for _, r in part.iterrows():
+            lines.append(f"{r['method']:22s} " + ' '.join(f"{f(r[t], '11.1f')}" for t in tr.TERMS) + f" {f(r['reward'], '8.1f')}")
+        lines.append('')
+    return lines
+
+
+if __name__ == '__main__':
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--ts', default='20261112-2115', help='Time stamp of the v21 run folders')
+    ap.add_argument('--seeds', nargs='+', default=['13', '10013', '20013', '30013', '40013'])
+    ap.add_argument('--out', type=Path, required=True)
+    args = ap.parse_args()
+    (args.out / 'csv').mkdir(parents=True, exist_ok=True)
+
+    # ---- the five test sets: folder reader, moving-average window, title suffix ----
+    SETS = {
+        '1-test-seeds-random': (plain(R / f'test-seeds-v21_{args.ts}' / 'evaluation'), 11, 'load 0.1-1'),
+        '2-load0.3': (plain(R / f'test-seeds-v21-load0.3_{args.ts}' / 'evaluation'), 11, 'load 0.3'),
+        '3-load0.5': (plain(R / f'test-seeds-v21-load0.5_{args.ts}' / 'evaluation'), 11, 'load 0.5'),
+        '4-load1.0': (plain(R / f'test-seeds-v21-load1.0_{args.ts}' / 'evaluation'), 11, 'load 1.0'),
+        '5-milan': (milan(R / f'final-v21-sinr-reward_{args.ts}' / 'evaluation'), 7, 'Milan week')}
+
+    tabs = []
+    for name, (folder_of, win, tag) in SETS.items():
+        runs = read_set(folder_of, args.seeds)
+        G = args.out / 'graphs' / name
+        G.mkdir(parents=True, exist_ok=True)
+        tr.smooth = functools.partial(pem.smooth, window=win, centered=True)
+
+        # ---- graphs: same as training, titles say which test set ----
+        tr.figure(runs, 'reward', 'Reward (points per SBS per step)', f'Test reward ({tag})', '01_reward.png', G)
+        tr.figure(runs, 'served_sinr_db', 'Served SINR (dB)', f'Served SINR ({tag})', '02_served_sinr.png', G,
+                  classes=True, ylim=(-3, 30))
+        tr.figure(runs, 'power_w', 'SBS energy (% of Always ACTIVE)', f'SBS energy vs Always ACTIVE ({tag})',
+                  '03_energy_pct.png', G, pct=True)
+        tr.figure(runs, 'ee_mbit_per_j', 'SBS EE (% of Always ACTIVE)', f'SBS energy efficiency vs Always ACTIVE ({tag})',
+                  '04_ee_pct.png', G, pct=True)
+        tr.figure(runs, 'drop_pct', 'Packet drop (%)', f'Packet drop ({tag})', '05_packet_drop.png', G,
+                  hlines=[(5, 'QoS limit 5%')])
+        tr.figure(runs, 'power_w', 'SBS power (W)', f'SBS power ({tag})', '06_sbs_power.png', G)
+        tr.figure(runs, 'ee_mbit_per_j', 'SBS EE (Mbit/J)', f'SBS energy efficiency ({tag})', '07_ee.png', G)
+        tr.reward_split(runs, G)
+
+        # ---- per-episode data and the table of this set ----
+        pd.concat({k: v for k, v in runs.items()}, names=['method', 'seed', 'episode']).to_csv(
+            args.out / 'csv' / f'test_episodes_{name}.csv')
+        tabs.append(table(name, runs))
+        print('done', name, flush=True)
+
+    tab = pd.concat(tabs)
+    tab.to_csv(args.out / 'csv' / 'test_summary.csv', index=False)
+    lines = ['v21 tests: mean over all test episodes per training seed, then over the 5 seeds (min-max over the seeds',
+             'in brackets). Reward = real units per SBS per step. Energy / EE % = of Always ACTIVE on the same episodes.',
+             'ep >5% = test episodes whose drop (mean of the 5 seeds) is above the 5% QoS limit. SINR = served SINR.', '',
+             *text(tab)]
+    (args.out / 'test_tables.txt').write_text('\n'.join(lines))
+    print('\n'.join(lines))
