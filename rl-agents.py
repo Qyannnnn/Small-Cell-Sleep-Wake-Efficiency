@@ -256,7 +256,7 @@ class QTable(nn.Module):
 
 
 class QLearningAgent:
-    def __init__(self, learning_rate=0.1, gamma=0.99, explore_active_prob=0.0, epsilon_start=1.0, n_step=1):
+    def __init__(self, learning_rate=0.1, gamma=0.99, explore_active_prob=0.0, epsilon_start=1.0, n_step=1, watkins=False):
         self.alpha, self.gamma = learning_rate, gamma
         self.explore_active_prob = explore_active_prob
         self.epsilon = epsilon_start
@@ -272,6 +272,12 @@ class QLearningAgent:
         # packets expiring later) reaches the decision that caused it. 1 = plain one-step Q-learning (up to v19).
         self.n_step = int(n_step)
         self.nstep_queue = deque()
+
+        # Watkins cut (v21 Q fix, 15 Nov 2026): Q-learning should learn the value of acting GREEDILY from the next
+        # step on. A plain n-step return also counts the random exploratory actions inside the window (e.g. a random
+        # deep sleep that locks the SBS asleep for 10 ms), so every action gets blamed for them. With watkins=True the
+        # window stops before the first non-greedy action after its first step and bootstraps from the table there.
+        self.watkins = bool(watkins)
 
     def sample_count(self):
         return float(self.online_network.visits.sum())
@@ -291,10 +297,11 @@ class QLearningAgent:
 
     def store_transition(self, state, action, reward, next_state, done, action_mask, next_action_mask):
         step = (np.asarray(state, dtype=np.float32), int(action), float(reward),
-                np.asarray(next_state, dtype=np.float32), bool(done), np.asarray(next_action_mask, dtype=np.float32))
+                np.asarray(next_state, dtype=np.float32), bool(done), np.asarray(next_action_mask, dtype=np.float32),
+                self._is_greedy(state, action, action_mask))
         n = getattr(self, 'n_step', 1)
         if n == 1:
-            self.replay_buffer.buffer[:] = [step]
+            self.replay_buffer.buffer[:] = [step[:6]]
             return
 
         # A full window of n steps gives one update for its oldest step; at the end of an episode every remaining
@@ -306,12 +313,23 @@ class QLearningAgent:
             while self.nstep_queue:
                 self._queue_nstep()
 
+    def _is_greedy(self, state, action, action_mask):
+        """True when the action is the table's best feasible action for this state (the Watkins test)."""
+        q = self.online_network.q[discretise(state)].numpy().copy()
+        q[~(np.asarray(action_mask) > 0.5)] = -np.inf
+        return bool(q[int(action)] >= q.max())
+
     def _queue_nstep(self):
-        """Turn the oldest queued step into one update: return of the window, bootstrap from the window's last state."""
-        ret = sum((self.gamma ** k) * item[2] for k, item in enumerate(self.nstep_queue))
-        state, action = self.nstep_queue[0][:2]
-        _, _, _, next_state, done, next_mask = self.nstep_queue[-1]
-        self.replay_buffer.buffer.append((state, action, ret, next_state, done, next_mask))
+        """Turn the oldest queued step into one update: return of the window, bootstrap from the window's last state.
+        Watkins: the window ends before the first later step whose action was not greedy (m steps, discount gamma^m)."""
+        items = list(self.nstep_queue)
+        m = len(items)
+        if getattr(self, 'watkins', False):
+            m = next((k for k in range(1, len(items)) if not items[k][6]), len(items))
+        ret = sum((self.gamma ** k) * items[k][2] for k in range(m))
+        state, action = items[0][:2]
+        _, _, _, next_state, done, next_mask = items[m - 1][:6]
+        self.replay_buffer.buffer.append((state, action, ret, next_state, done, next_mask, self.gamma ** m))
         self.nstep_queue.popleft()
 
     def train_step(self):
@@ -322,11 +340,13 @@ class QLearningAgent:
         q, visits = self.online_network.q.data, self.online_network.visits
         bootstrap = self.gamma ** getattr(self, 'n_step', 1)
         errors = []
-        for state, action, ret, next_state, done, next_mask in self.replay_buffer.buffer:
+        for item in self.replay_buffer.buffer:
+            state, action, ret, next_state, done, next_mask = item[:6]
+            disc = item[6] if len(item) > 6 else bootstrap  # n-step windows carry their own gamma^m (Watkins cut)
             s, s2 = discretise(state), discretise(next_state)
             nxt = q[s2].clone()
             nxt[torch.as_tensor(next_mask < 0.5)] = -math.inf
-            target = ret + (0.0 if done else bootstrap * float(nxt.max()))
+            target = ret + (0.0 if done else disc * float(nxt.max()))
             td = target - float(q[s, action])
             q[s, action] += self.alpha * td
             visits[s, action] += 1
