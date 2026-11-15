@@ -18,9 +18,26 @@ def verify(p):
   assert a['replay_samples']==a['optimizer_updates']*batch
  rows=list(csv.DictReader((p/'steps.csv').open()))
  w=json.loads((p/'config.json').read_text()).get('weights',[1,1,3,1,.2])
+
+ # Reward check. cp2 mode (up to v20): reward = weighted sum of the logged 0-1 CP2 terms.
+ # real mode (v21): each term in real units x (weight x 400 / full size), written out here independently of
+ # real_reward.py: W saved = E x 22.7, Mbps = delivered packets x 1200 B / 1 ms (uncapped), % dropped = L x 100,
+ # delay ms = D x 50, switches = C. The logged r_* parts must match and add up to the reward.
+ mode=cfg.get('reward_mode','cp2')
  for r in rows:
-  actual=float(r['reward']);expected=w[0]*float(r['energy'])+w[1]*float(r['throughput'])-w[2]*float(r['loss_component'])-w[3]*float(r['delay'])-w[4]*float(r['switching'])
-  assert abs(actual-expected)<1e-9
+  actual=float(r['reward'])
+  if mode=='real':
+   full=[22.7,cfg['r_ref_mbps'],100.,50.,1.]
+   real=[float(r['energy'])*22.7,float(r['delivered_packets'])*1200*8/1e6/.001,float(r['loss_component'])*100,
+         float(r['delay'])*50,float(r['switching'])]
+   parts=[s*wi*400/f*x for s,wi,f,x in zip([1,1,-1,-1,-1],w,full,real)]
+   logged=[float(r['r_'+k]) for k in ('energy','throughput','loss','delay','switching')]
+   for a,b in zip(logged,parts):assert abs(a-b)<=1e-6*max(1,abs(b)),(p.name,r['episode'],r['step'],a,b)
+   expected=sum(parts)
+   assert abs(actual-expected)<=1e-6*max(1,abs(expected)),(p.name,r['episode'],r['step'],actual,expected)
+  else:
+   expected=w[0]*float(r['energy'])+w[1]*float(r['throughput'])-w[2]*float(r['loss_component'])-w[3]*float(r['delay'])-w[4]*float(r['switching'])
+   assert abs(actual-expected)<1e-9
  # Entire protocol stream proves each selected action respected previous mask.
  for sim in sorted(p.glob('simulator-*.log')):
   obs=[json.loads(x[5:]) for x in sim.read_text().splitlines() if x.startswith('@FYP ')]
