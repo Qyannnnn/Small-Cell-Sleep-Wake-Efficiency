@@ -6,8 +6,8 @@ test episodes, so it is the reference for every seed):
   2-load0.3 / 3-load0.5 / 4-load1.0  the same 150 test seeds at a fixed load
   5-milan  the Milan week, 7 days x 144 episodes      -> x = episode 0-1007 (day after day)
 Graphs per set (v9 look: bold = mean of the 5 seeds, band = lowest to highest seed, Always ACTIVE dashed): 01 reward
-(real units), 02 served SINR + class lines, 03/04 SBS energy / EE (% of Always ACTIVE), 05 packet drop, 06 SBS power,
-07 SBS EE, 08 reward split. Moving average CENTRED (it is not a learning curve): 11 test episodes, 7 for Milan.
+(real units), 02 served SINR + class lines, 03/04 SBS power consumption / EE (% of Always ACTIVE), 05 packet drop,
+07 SBS EE, 08 reward split (bar chart). No watts graph (user 16 Nov: power as % of Always ACTIVE). Moving average CENTRED (it is not a learning curve): 11 test episodes, 7 for Milan.
 Table per set (test_tables.txt, csv/test_summary.csv): mean over all test episodes per seed, then over the 5 seeds.
 
 Usage: python3 plot-v21-tests.py --ts 20261112-2115 --out results/v21-test-graphs_<ts>"""
@@ -100,7 +100,7 @@ def text(tab):
     for set_name, part in tab.groupby('set', sort=False):
         n = int(part['episodes'].iloc[0])
         lines += [f'== {set_name} ({n} test episodes)',
-                  f"{'method':22s} {'reward':>22s} {'power W':>8s} {'energy %AA':>10s} {'EE Mbit/J':>9s} {'EE %AA':>7s} "
+                  f"{'method':22s} {'reward':>22s} {'power W':>8s} {'power %AA':>10s} {'EE Mbit/J':>9s} {'EE %AA':>7s} "
                   f"{'drop %':>17s} {'ep >5%':>7s} {'SINR dB':>8s} {'ACTIVE %':>8s}"]
         for _, r in part.iterrows():
             lines.append(f"{r['method']:22s} {f(r['reward'], '7.1f')} ({f(r['reward_min'], '6.1f')}..{f(r['reward_max'], '6.1f')}) "
@@ -141,13 +141,14 @@ if __name__ == '__main__':
         tr.figure(runs, 'reward', 'Reward (points per SBS per step)', f'Test reward ({tag})', '01_reward.png', G)
         tr.figure(runs, 'served_sinr_db', 'Served SINR (dB)', f'Served SINR ({tag})', '02_served_sinr.png', G,
                   classes=True, ylim=(-3, 30))
-        tr.figure(runs, 'power_w', 'SBS energy (% of Always ACTIVE)', f'SBS energy vs Always ACTIVE ({tag})',
-                  '03_energy_pct.png', G, pct=True)
+        # Power consumption as % of Always ACTIVE only (user, 16 Nov): over the same test episodes % of energy = % of
+        # power, so one graph; no separate watts graph for the tests (the watts are in test_tables.txt).
+        tr.figure(runs, 'power_w', 'SBS power consumption (% of Always ACTIVE)', f'SBS power consumption vs Always ACTIVE ({tag})',
+                  '03_power_pct.png', G, pct=True)
         tr.figure(runs, 'ee_mbit_per_j', 'SBS EE (% of Always ACTIVE)', f'SBS energy efficiency vs Always ACTIVE ({tag})',
                   '04_ee_pct.png', G, pct=True)
         tr.figure(runs, 'drop_pct', 'Packet drop (%)', f'Packet drop ({tag})', '05_packet_drop.png', G,
                   hlines=[(5, 'QoS limit 5%')])
-        tr.figure(runs, 'power_w', 'SBS power (W)', f'SBS power ({tag})', '06_sbs_power.png', G)
         tr.figure(runs, 'ee_mbit_per_j', 'SBS EE (Mbit/J)', f'SBS energy efficiency ({tag})', '07_ee.png', G)
         n = min(len(df) for df in runs.values())  # test episodes in this set (150, Milan 1008)
         tr.reward_split(runs, G, {f'all {n} test episodes ({tag})': (0, n - 1)})
@@ -161,7 +162,7 @@ if __name__ == '__main__':
     tab = pd.concat(tabs)
     tab.to_csv(args.out / 'csv' / 'test_summary.csv', index=False)
     lines = ['v21 tests: mean over all test episodes per training seed, then over the 5 seeds (min-max over the seeds',
-             'in brackets). Reward = real units per SBS per step. Energy / EE % = of Always ACTIVE on the same episodes.',
+             'in brackets). Reward = real units per SBS per step. Power / EE % = of Always ACTIVE on the same episodes.',
              'ep >5% = test episodes whose drop (mean of the 5 seeds) is above the 5% QoS limit. SINR = served SINR.', '',
              *text(tab)]
     (args.out / 'test_tables.txt').write_text('\n'.join(lines))
