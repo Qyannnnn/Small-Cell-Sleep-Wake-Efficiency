@@ -4,7 +4,7 @@ Graphs (x = training episode, v9 look: 25-episode trailing moving average, bold 
 to highest seed, Always ACTIVE = dashed grey on the same episodes):
   01 reward (real units), 02 served SINR with the SINR class lines, 03 SBS energy (% of Always ACTIVE),
   04 SBS energy efficiency (% of Always ACTIVE), 05 packet drop, 06 SBS power, 07 SBS energy efficiency,
-  08 reward split (the five reward terms per method).
+  08 reward split (bar chart: the five reward terms + the reward per method, first / middle / last 50 episodes).
 Tables: first 50 / middle 50 / last 50 training episodes (training_tables.txt, csv/training_windows.csv).
 
 Per episode the values are network level over the 5 SBSs: reward = mean points per SBS per step; power = mean SBS
@@ -135,24 +135,39 @@ def figure(runs, key, ylabel, title, fname, out, pct=False, hlines=(), classes=F
     return fname
 
 
-# ---- reward split: one panel per method, the five terms + the reward ----
-def reward_split(runs, out):
+# ---- reward split: bar chart (user, 16 Nov) ----
+# One panel per window of episodes (training: first / middle / last 50; tests: all test episodes). In each panel a group
+# of bars per reward term and the total reward, one bar per method (same colours as the line graphs). Bar = mean points
+# per SBS per step: each seed averaged over the window first, then the seeds (as the tables). Terms add up to the reward.
+def reward_split(runs, out, windows=None):
+    windows = windows or WINDOWS
     methods = [m for m in LABEL if any(mm == m for mm, _ in runs)]
-    fig, axes = plt.subplots(len(methods), 1, figsize=(10, 3.1 * len(methods)), sharex=True, sharey=True)
-    for ax, m in zip(np.atleast_1d(axes), methods):
-        for t, (name, col) in TERMS.items():
-            x, arr = series(runs, m, t)
-            ax.plot(x, smooth(np.nanmean(arr, axis=0)), lw=1.5, color=col, label=name)
-        x, arr = series(runs, m, 'reward')
-        ax.plot(x, smooth(np.nanmean(arr, axis=0)), lw=2.2, color='black', label='Reward')
-        ax.axhline(0, color='#888888', lw=.8)
-        ax.set_title(LABEL[m], fontsize=10)
+    keys = [*TERMS, 'reward']
+    names = [TERMS[t][0] for t in TERMS] + ['Reward']
+    x = np.arange(len(keys))
+    width = 0.8 / len(methods)
+    fig, axes = plt.subplots(len(windows), 1, figsize=(10, 3.8 * len(windows)), sharey=True, squeeze=False)
+    for ax, (wname, (lo, hi)) in zip(axes[:, 0], windows.items()):
+        for i, m in enumerate(methods):
+            per_seed = [window(df, lo, hi) for (mm, _), df in runs.items() if mm == m]
+            per_seed = [v for v in per_seed if v is not None]
+            if not per_seed:
+                continue
+            mean = pd.DataFrame(per_seed).mean()
+            ax.bar(x - 0.4 + width * (i + 0.5), [mean[k] for k in keys], width * 0.88, color=COLOR[m], label=LABEL[m], zorder=3)
+        ax.axhline(0, color='#555555', lw=.8, zorder=2)
+        ax.axvline(len(TERMS) - 0.5, color='#999999', lw=1, ls=':')  # terms on the left, their total on the right
+        ax.set_xticks(x)
+        ax.set_xticklabels(names)
+        ax.set_title(wname[0].upper() + wname[1:], fontsize=10)
         ax.set_ylabel('Points (per SBS per step)')
-        ax.grid(alpha=.3)
-    np.atleast_1d(axes)[0].legend(fontsize=8, ncol=6, loc='upper left')
-    np.atleast_1d(axes)[-1].set_xlabel(XLABEL)
+        ax.grid(alpha=.3, axis='y', zorder=0)
+    # Legend in its own strip under the panels, so it never covers a bar; the title above the first panel.
+    height = fig.get_size_inches()[1]
+    handles, labels = axes[0, 0].get_legend_handles_labels()
+    fig.legend(handles, labels, fontsize=8, ncol=len(methods), loc='lower center', frameon=False)
     fig.suptitle('Reward split', fontsize=11)
-    fig.tight_layout(rect=(0, 0, 1, 0.985))  # room for the title above the first panel
+    fig.tight_layout(rect=(0, 0.35 / height, 1, 1 - 0.1 / height))
     fig.savefig(out / '08_reward_split.png', dpi=150)
     plt.close(fig)
     return '08_reward_split.png'

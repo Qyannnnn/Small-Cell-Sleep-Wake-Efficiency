@@ -149,7 +149,8 @@ if __name__ == '__main__':
                   hlines=[(5, 'QoS limit 5%')])
         tr.figure(runs, 'power_w', 'SBS power (W)', f'SBS power ({tag})', '06_sbs_power.png', G)
         tr.figure(runs, 'ee_mbit_per_j', 'SBS EE (Mbit/J)', f'SBS energy efficiency ({tag})', '07_ee.png', G)
-        tr.reward_split(runs, G)
+        n = min(len(df) for df in runs.values())  # test episodes in this set (150, Milan 1008)
+        tr.reward_split(runs, G, {f'all {n} test episodes ({tag})': (0, n - 1)})
 
         # ---- per-episode data and the table of this set ----
         pd.concat({k: v for k, v in runs.items()}, names=['method', 'seed', 'episode']).to_csv(
