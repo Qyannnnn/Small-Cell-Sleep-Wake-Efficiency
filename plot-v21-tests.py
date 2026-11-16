@@ -7,7 +7,8 @@ test episodes, so it is the reference for every seed):
   5-milan  the Milan week, 7 days x 144 episodes      -> x = episode 0-1007 (day after day)
 Graphs per set (v9 look: bold = mean of the 5 seeds, band = lowest to highest seed, Always ACTIVE dashed): 01 reward
 (real units), 02 served SINR + class lines, 03/04 SBS power consumption / EE (% of Always ACTIVE), 05 packet drop,
-07 SBS EE, 08 reward split (bar chart). No watts graph (user 16 Nov: power as % of Always ACTIVE). Moving average CENTRED (it is not a learning curve): 11 test episodes, 7 for Milan.
+07 SBS EE, 08 reward split (horizontal stacked bars: gains right of 0, penalties left, net diamond); plus
+graphs/08_reward_split_random_vs_milan.png (test seeds and Milan side by side). No watts graph (user 16 Nov: power as % of Always ACTIVE). Moving average CENTRED (it is not a learning curve): 11 test episodes, 7 for Milan.
 Table per set (test_tables.txt, csv/test_summary.csv): mean over all test episodes per seed, then over the 5 seeds.
 
 Usage: python3 plot-v21-tests.py --ts 20261112-2115 --out results/v21-test-graphs_<ts>"""
@@ -107,9 +108,9 @@ def text(tab):
                          f"{f(r['power_w'], '8.2f')} {f(r.get('energy_pct_of_aa'), '10.1f')} {f(r['ee_mbit_per_j'], '9.3f')} "
                          f"{f(r.get('ee_pct_of_aa'), '7.1f')} {f(r['drop_pct'], '5.2f')} ({f(r['drop_min'], '4.1f')}..{f(r['drop_max'], '4.1f')}) "
                          f"{r['episodes_over_5pct']:7d} {f(r['served_sinr_db'], '8.1f')} {f(r['active_pct'], '8.1f')}")
-        lines += ['', f"{'reward split':22s} " + ' '.join(f'{tr.TERMS[t][0]:>11s}' for t in tr.TERMS) + f" {'reward':>8s}"]
+        lines += ['', f"{'reward split':22s} " + ' '.join(f'{tr.TERMS[t][0]:>15s}' for t in tr.TERMS) + f" {'reward':>8s}"]
         for _, r in part.iterrows():
-            lines.append(f"{r['method']:22s} " + ' '.join(f"{f(r[t], '11.1f')}" for t in tr.TERMS) + f" {f(r['reward'], '8.1f')}")
+            lines.append(f"{r['method']:22s} " + ' '.join(f"{f(r[t], '15.1f')}" for t in tr.TERMS) + f" {f(r['reward'], '8.1f')}")
         lines.append('')
     return lines
 
@@ -130,7 +131,7 @@ if __name__ == '__main__':
         '4-load1.0': (plain(R / f'test-seeds-v21-load1.0_{args.ts}' / 'evaluation'), 11, 'load 1.0'),
         '5-milan': (milan(R / f'final-v21-sinr-reward_{args.ts}' / 'evaluation'), 7, 'Milan week')}
 
-    tabs = []
+    tabs, kept = [], {}
     for name, (folder_of, win, tag) in SETS.items():
         runs = read_set(folder_of, args.seeds)
         G = args.out / 'graphs' / name
@@ -152,12 +153,19 @@ if __name__ == '__main__':
         tr.figure(runs, 'ee_mbit_per_j', 'SBS EE (Mbit/J)', f'SBS energy efficiency ({tag})', '07_ee.png', G)
         n = min(len(df) for df in runs.values())  # test episodes in this set (150, Milan 1008)
         tr.reward_split(runs, G, {f'all {n} test episodes ({tag})': (0, n - 1)})
+        kept[name] = (runs, n)
 
         # ---- per-episode data and the table of this set ----
         pd.concat({k: v for k, v in runs.items()}, names=['method', 'seed', 'episode']).to_csv(
             args.out / 'csv' / f'test_episodes_{name}.csv')
         tabs.append(table(name, runs))
         print('done', name, flush=True)
+
+    # ---- reward split, synthetic test seeds next to the real Milan week (one figure, as the user's example) ----
+    (rr, nr), (rm, nm) = kept['1-test-seeds-random'], kept['5-milan']
+    tr.reward_split(None, args.out / 'graphs', fname='08_reward_split_random_vs_milan.png',
+                    panels={f'Synthetic test seeds, loads 0.1-1.0 ({nr} episodes)': (rr, 0, nr - 1),
+                            f'Real Milan traffic, 4-10 Nov 2013 ({nm} episodes)': (rm, 0, nm - 1)})
 
     tab = pd.concat(tabs)
     tab.to_csv(args.out / 'csv' / 'test_summary.csv', index=False)

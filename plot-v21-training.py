@@ -30,8 +30,8 @@ LABEL = {'fed-ddqn': 'Federated DDQN', 'fed-ppo': 'Federated PPO', 'fed-qlearnin
          'ind-ddqn': 'Independent DDQN', 'always-active': 'Always ACTIVE'}
 COLOR = {'fed-ddqn': '#1f77b4', 'fed-ppo': '#2ca02c', 'fed-qlearning': '#9467bd', 'ind-ddqn': '#ff7f0e',
          'always-active': '#333333'}
-TERMS = {'r_energy': ('Energy', '#2ca02c'), 'r_throughput': ('Throughput', '#1f77b4'), 'r_loss': ('Packet loss', '#d62728'),
-         'r_delay': ('Delay', '#ff7f0e'), 'r_switching': ('Switching', '#8c564b')}
+TERMS = {'r_energy': ('Energy (E)', '#2a9d8f'), 'r_throughput': ('Throughput (R)', '#8ab17d'),
+         'r_loss': ('Packet loss (L)', '#e76f51'), 'r_delay': ('Delay (D)', '#f4a261'), 'r_switching': ('Switching (C)', '#9b8ec4')}
 SINR_CLASSES = [(20, 'Excellent'), (13, 'Good'), (0, 'Fair')]  # lower edge of each class; below 0 dB = Poor
 WINDOWS = {'first 50 (ep 0-49)': (0, 49), 'middle 50 (ep 275-324)': (275, 324), 'last 50 (ep 550-599)': (550, 599)}
 WARMUP = 20  # episodes of forced ACTIVE warm-up (DDQN, Q-learning)
@@ -135,42 +135,67 @@ def figure(runs, key, ylabel, title, fname, out, pct=False, hlines=(), classes=F
     return fname
 
 
-# ---- reward split: bar chart (user, 16 Nov) ----
-# One panel per window of episodes (training: first / middle / last 50; tests: all test episodes). In each panel a group
-# of bars per reward term and the total reward, one bar per method (same colours as the line graphs). Bar = mean points
-# per SBS per step: each seed averaged over the window first, then the seeds (as the tables). Terms add up to the reward.
-def reward_split(runs, out, windows=None):
-    windows = windows or WINDOWS
-    methods = [m for m in LABEL if any(mm == m for mm, _ in runs)]
-    keys = [*TERMS, 'reward']
-    names = [TERMS[t][0] for t in TERMS] + ['Reward']
-    x = np.arange(len(keys))
-    width = 0.8 / len(methods)
-    fig, axes = plt.subplots(len(windows), 1, figsize=(10, 3.8 * len(windows)), sharey=True, squeeze=False)
-    for ax, (wname, (lo, hi)) in zip(axes[:, 0], windows.items()):
-        for i, m in enumerate(methods):
-            per_seed = [window(df, lo, hi) for (mm, _), df in runs.items() if mm == m]
-            per_seed = [v for v in per_seed if v is not None]
-            if not per_seed:
-                continue
-            mean = pd.DataFrame(per_seed).mean()
-            ax.bar(x - 0.4 + width * (i + 0.5), [mean[k] for k in keys], width * 0.88, color=COLOR[m], label=LABEL[m], zorder=3)
-        ax.axhline(0, color='#555555', lw=.8, zorder=2)
-        ax.axvline(len(TERMS) - 0.5, color='#999999', lw=1, ls=':')  # terms on the left, their total on the right
-        ax.set_xticks(x)
-        ax.set_xticklabels(names)
-        ax.set_title(wname[0].upper() + wname[1:], fontsize=10)
-        ax.set_ylabel('Points (per SBS per step)')
-        ax.grid(alpha=.3, axis='y', zorder=0)
-    # Legend in its own strip under the panels, so it never covers a bar; the title above the first panel.
-    height = fig.get_size_inches()[1]
+# ---- reward split: horizontal stacked bars (user, 16 Nov) ----
+# One row per method. The weighted reward terms are stacked from 0: gains (energy, throughput) to the right, penalties
+# (loss, delay, switching) to the left, so bar right end minus bar left end = the reward (black diamond, "net" label).
+# Value = mean points per SBS per step: each seed averaged over the episodes of the panel first, then the seeds.
+def split_means(runs, lo, hi):
+    """{method: mean of each term and the reward over the seeds} for episodes lo..hi."""
+    out = {}
+    for m in LABEL:
+        per_seed = [window(df, lo, hi) for (mm, _), df in runs.items() if mm == m]
+        per_seed = [v for v in per_seed if v is not None]
+        if per_seed:
+            out[m] = pd.DataFrame(per_seed).mean()
+    return out
+
+
+def split_panel(ax, means):
+    methods = list(means)
+    y = np.arange(len(methods))
+    for i, m in enumerate(methods):
+        right = left = 0.0
+        for t, (name, col) in TERMS.items():
+            v = means[m][t]
+            start = right if v >= 0 else left  # each term continues the stack on its own side of 0
+            ax.barh(i, v, left=start, height=0.6, color=col, edgecolor='white', lw=0.8, zorder=3, label=name)
+            right, left = (right + v, left) if v >= 0 else (right, left + v)
+        net = means[m]['reward']
+        ax.plot(net, i, 'D', color='black', ms=8, zorder=5, label='Net reward')
+        label = f'net {net:.0f}' if abs(net) >= 10 else f'net {net:.2f}'
+        ax.annotate(label, (max(right, net), i), xytext=(5, 0), textcoords='offset points', va='center', fontsize=9)
+    ax.axvline(0, color='#333333', lw=.9, zorder=4)
+    ax.set_yticks(y)
+    ax.set_yticklabels([LABEL[m] for m in methods])
+    ax.invert_yaxis()  # first method on top
+    ax.grid(alpha=.3, axis='x', zorder=0)
+    ax.set_xlabel('Weighted contribution to the reward (points per SBS per step)')
+
+
+def reward_split(runs, out, windows=None, fname='08_reward_split.png', panels=None):
+    """panels = {title: (runs, first episode, last episode)}; default one panel per window of this one set of runs."""
+    panels = panels or {w: (runs, lo, hi) for w, (lo, hi) in (windows or WINDOWS).items()}
+    means = {title: split_means(r, lo, hi) for title, (r, lo, hi) in panels.items()}
+    n_rows = max(len(v) for v in means.values())
+    fig, axes = plt.subplots(1, len(panels), figsize=(7 * len(panels), 0.75 * n_rows + 2.6), sharex=True, squeeze=False)
+    for ax, (title, mm) in zip(axes[0], means.items()):
+        split_panel(ax, mm)
+        ax.set_title(title[0].upper() + title[1:], fontsize=11)
+
+    # Room on the right for the "net" labels; one legend strip under the panels (diamond first, then the terms).
+    lo_x, hi_x = axes[0, 0].get_xlim()
+    axes[0, 0].set_xlim(lo_x, hi_x + 0.12 * (hi_x - lo_x))
     handles, labels = axes[0, 0].get_legend_handles_labels()
-    fig.legend(handles, labels, fontsize=8, ncol=len(methods), loc='lower center', frameon=False)
-    fig.suptitle('Reward split', fontsize=11)
-    fig.tight_layout(rect=(0, 0.35 / height, 1, 1 - 0.1 / height))
-    fig.savefig(out / '08_reward_split.png', dpi=150)
+    uniq = dict(zip(labels, handles))
+    order = ['Net reward', *[n for n, _ in TERMS.values()]]
+    height = fig.get_size_inches()[1]
+    fig.legend([uniq[k] for k in order if k in uniq], [k for k in order if k in uniq], fontsize=9, ncol=len(order),
+               loc='lower center', frameon=False)
+    fig.suptitle('Reward split: gains (right of 0) minus penalties (left of 0); mean of the seeds', fontsize=12)
+    fig.tight_layout(rect=(0, 0.4 / height, 1, 1))
+    fig.savefig(out / fname, dpi=150)
     plt.close(fig)
-    return '08_reward_split.png'
+    return fname
 
 
 # ---- first / middle / last 50 episodes ----
@@ -219,9 +244,9 @@ def tables(runs, out):
         lines.append('')
     lines.append('Reward split (mean points per SBS per step; terms add up to the reward)')
     for wname in WINDOWS:
-        lines += [f'== {wname}', f"{'method':22s} " + ' '.join(f'{TERMS[t][0]:>11s}' for t in TERMS) + f" {'reward':>8s}"]
+        lines += [f'== {wname}', f"{'method':22s} " + ' '.join(f'{TERMS[t][0]:>15s}' for t in TERMS) + f" {'reward':>8s}"]
         for _, r in tab[tab['window'] == wname].iterrows():
-            lines.append(f"{r['method']:22s} " + ' '.join(f"{f(r[t], '11.1f')}" for t in TERMS) + f" {f(r['reward'], '8.1f')}")
+            lines.append(f"{r['method']:22s} " + ' '.join(f"{f(r[t], '15.1f')}" for t in TERMS) + f" {f(r['reward'], '8.1f')}")
         lines.append('')
     (out / 'training_tables.txt').write_text('\n'.join(lines))
     print('\n'.join(lines))
