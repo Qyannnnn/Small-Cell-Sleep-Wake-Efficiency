@@ -2,9 +2,10 @@
 
 Test sets (every chosen model of the 5 training seeds; PPO with sampled actions; Always ACTIVE = one run, the same
 test episodes, so it is the reference for every seed):
-  1-test-seeds-random  150 test seeds, load U(0.1, 1)  -> x = test episode 0-149 (one 128 ms episode per test seed)
-  2-load0.3 / 3-load0.5 / 4-load1.0  the same 150 test seeds at a fixed load
-  5-milan  the Milan week, 7 days x 144 episodes      -> x = episode 0-1007 (day after day)
+  1-test-seeds-load0.5  MAIN: 150 test seeds at load 0.5 -> x = test seed 0-149 (one 128 ms episode per seed)
+  2-load0.3 / 3-load1.0  the same 150 test seeds at load 0.3 / 1.0 (effect of load: graphs/09_load_effect.png)
+  4-random-load  the same seeds with load U(0.1, 1) per seed (generalisation)
+  5-milan  the Milan week, 7 days x 144 episodes -> x = 10-minute slot 0-1007 (day after day)
 Graphs per set (v9 look: bold = mean of the 5 seeds, band = lowest to highest seed, Always ACTIVE dashed): 01 reward
 (real units), 02 served SINR + class lines, 03/04 SBS power consumption / EE (% of Always ACTIVE), 05 packet drop,
 07 SBS EE, 08 reward split (horizontal stacked bars: gains right of 0, penalties left, net diamond); plus
@@ -115,6 +116,49 @@ def text(tab):
     return lines
 
 
+# ---- effect of traffic load: energy saving and packet drop at the fixed loads 0.3 / 0.5 / 1.0 ----
+# Grouped bars, one bar per method at each load, from the test tables (mean of the 5 training seeds; drop whiskers =
+# lowest to highest seed). Saving = 100 - power as % of Always ACTIVE; Always ACTIVE saves 0 by definition.
+LOAD_SETS = {'2-load0.3': '0.3', '1-test-seeds-load0.5': '0.5', '3-load1.0': '1.0'}
+
+
+def load_effect(tab, out):
+    import matplotlib.pyplot as plt
+    loads = list(LOAD_SETS.values())
+    x = np.arange(len(loads))
+    fig, (a1, a2) = plt.subplots(1, 2, figsize=(13, 4.8))
+
+    # Left: energy saving (agents only); right: packet drop (agents + Always ACTIVE) with the 5% QoS line.
+    for ax, methods, col, label in ((a1, METHODS, 'saving', 'SBS energy saving (% vs Always ACTIVE)'),
+                                    (a2, [*METHODS, 'always-active'], 'drop_pct', 'Packet drop (%)')):
+        w = 0.8 / len(methods)
+        for i, m in enumerate(methods):
+            rows = [tab[(tab['set'] == s) & (tab['method'] == tr.LABEL[m])].iloc[0] for s in LOAD_SETS]
+            y = [100 - r['energy_pct_of_aa'] if col == 'saving' else r['drop_pct'] for r in rows]
+            err = None
+            if col == 'drop_pct':
+                err = np.clip([[r['drop_pct'] - r['drop_min'] for r in rows], [r['drop_max'] - r['drop_pct'] for r in rows]], 0, None)
+            xs = x - 0.4 + w * (i + 0.5)
+            ax.bar(xs, y, w * 0.9, yerr=err, capsize=3, color=tr.COLOR[m], label=tr.LABEL[m], zorder=3)
+            # Value label above the bar, or above the whisker when there is one, so the whisker never crosses it.
+            tops = y if err is None else [yv + e for yv, e in zip(y, err[1])]
+            for xv, yv, top in zip(xs, y, tops):
+                ax.annotate(f'{yv:.1f}', (xv, top), xytext=(0, 2), textcoords='offset points', ha='center', fontsize=7)
+        ax.set_xticks(x)
+        ax.set_xticklabels([f'Load {l}' for l in loads])
+        ax.set_ylabel(label)
+        ax.grid(alpha=.3, axis='y', zorder=0)
+    a2.axhline(5, color='red', ls=':', lw=1.2, zorder=4)
+    a2.text(1.0, 5, ' QoS limit 5%', color='red', va='bottom', fontsize=8, transform=a2.get_yaxis_transform())
+    a1.set_title('Energy saving vs traffic load', fontsize=11)
+    a2.set_title('Packet drop vs traffic load', fontsize=11)
+    handles, labels = a2.get_legend_handles_labels()
+    fig.legend(handles, labels, fontsize=9, ncol=len(labels), loc='lower center', frameon=False)
+    fig.tight_layout(rect=(0, 0.08, 1, 1))
+    fig.savefig(out / '09_load_effect.png', dpi=150)
+    plt.close(fig)
+
+
 if __name__ == '__main__':
     ap = argparse.ArgumentParser()
     ap.add_argument('--ts', default='20261112-2115', help='Time stamp of the v21 run folders')
@@ -123,20 +167,25 @@ if __name__ == '__main__':
     args = ap.parse_args()
     (args.out / 'csv').mkdir(parents=True, exist_ok=True)
 
-    # ---- the five test sets: folder reader, moving-average window, title suffix ----
+    # ---- the five test sets: folder reader, moving-average window, title suffix, x label ----
+    # Main test (user, 18 Nov 2026, as the usual report layout): the 150 test seeds at the medium load 0.5, so every
+    # seed has the same load and the lines are flat; loads 0.3 / 1.0 show the effect of load, the random load
+    # 0.1-1 and the Milan week show generalisation.
+    SEED_X, MILAN_X = 'Test seed', 'Milan episode (10-minute slot, 4-10 Nov 2013)'
     SETS = {
-        '1-test-seeds-random': (plain(R / f'test-seeds-v21_{args.ts}' / 'evaluation'), 11, 'load 0.1-1'),
-        '2-load0.3': (plain(R / f'test-seeds-v21-load0.3_{args.ts}' / 'evaluation'), 11, 'load 0.3'),
-        '3-load0.5': (plain(R / f'test-seeds-v21-load0.5_{args.ts}' / 'evaluation'), 11, 'load 0.5'),
-        '4-load1.0': (plain(R / f'test-seeds-v21-load1.0_{args.ts}' / 'evaluation'), 11, 'load 1.0'),
-        '5-milan': (milan(R / f'final-v21-sinr-reward_{args.ts}' / 'evaluation'), 7, 'Milan week')}
+        '1-test-seeds-load0.5': (plain(R / f'test-seeds-v21-load0.5_{args.ts}' / 'evaluation'), 11, 'load 0.5', SEED_X),
+        '2-load0.3': (plain(R / f'test-seeds-v21-load0.3_{args.ts}' / 'evaluation'), 11, 'load 0.3', SEED_X),
+        '3-load1.0': (plain(R / f'test-seeds-v21-load1.0_{args.ts}' / 'evaluation'), 11, 'load 1.0', SEED_X),
+        '4-random-load': (plain(R / f'test-seeds-v21_{args.ts}' / 'evaluation'), 11, 'random load 0.1-1', SEED_X),
+        '5-milan': (milan(R / f'final-v21-sinr-reward_{args.ts}' / 'evaluation'), 7, 'Milan week', MILAN_X)}
 
     tabs, kept = [], {}
-    for name, (folder_of, win, tag) in SETS.items():
+    for name, (folder_of, win, tag, xlabel) in SETS.items():
         runs = read_set(folder_of, args.seeds)
         G = args.out / 'graphs' / name
         G.mkdir(parents=True, exist_ok=True)
         tr.smooth = functools.partial(pem.smooth, window=win, centered=True)
+        tr.XLABEL = xlabel
 
         # ---- graphs: same as training, titles say which test set ----
         tr.figure(runs, 'reward', 'Reward (points per SBS per step)', f'Test reward ({tag})', '01_reward.png', G)
@@ -161,13 +210,14 @@ if __name__ == '__main__':
         tabs.append(table(name, runs))
         print('done', name, flush=True)
 
-    # ---- reward split, synthetic test seeds next to the real Milan week (one figure, as the user's example) ----
-    (rr, nr), (rm, nm) = kept['1-test-seeds-random'], kept['5-milan']
-    tr.reward_split(None, args.out / 'graphs', fname='08_reward_split_random_vs_milan.png',
-                    panels={f'Synthetic test seeds, loads 0.1-1.0 ({nr} episodes)': (rr, 0, nr - 1),
+    # ---- reward split, main test seeds next to the real Milan week (one figure, as the user's example) ----
+    (rr, nr), (rm, nm) = kept['1-test-seeds-load0.5'], kept['5-milan']
+    tr.reward_split(None, args.out / 'graphs', fname='08_reward_split_test_vs_milan.png',
+                    panels={f'Synthetic test seeds, load 0.5 ({nr} seeds)': (rr, 0, nr - 1),
                             f'Real Milan traffic, 4-10 Nov 2013 ({nm} episodes)': (rm, 0, nm - 1)})
 
     tab = pd.concat(tabs)
+    load_effect(tab, args.out / 'graphs')
     tab.to_csv(args.out / 'csv' / 'test_summary.csv', index=False)
     lines = ['v21 tests: mean over all test episodes per training seed, then over the 5 seeds (min-max over the seeds',
              'in brackets). Reward = real units per SBS per step. Power / EE % = of Always ACTIVE on the same episodes.',

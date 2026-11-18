@@ -3,7 +3,7 @@
 Graphs (x = training episode, v9 look: 25-episode trailing moving average, bold = mean of the 5 seeds, band = lowest
 to highest seed; agents only, real units, no Always ACTIVE line - user 18 Nov 2026):
   01 reward (real units), 02 served SINR with the SINR class lines, 03 SBS power (W), 04 SBS energy efficiency
-  (Mbit/J), 05 packet drop, 08 reward split (stacked bars, first / middle / last 50 episodes).
+  (Mbit/J), 05 packet drop, 08 reward split (stacked bars, one panel over all training episodes).
 Tables: first 50 / middle 50 / last 50 training episodes (training_tables.txt, csv/training_windows.csv).
 
 Per episode the values are network level over the 5 SBSs: reward = mean points per SBS per step; power = mean SBS
@@ -176,7 +176,10 @@ def reward_split(runs, out, windows=None, fname='08_reward_split.png', panels=No
     panels = panels or {w: (runs, lo, hi) for w, (lo, hi) in (windows or WINDOWS).items()}
     means = {title: split_means(r, lo, hi) for title, (r, lo, hi) in panels.items()}
     n_rows = max(len(v) for v in means.values())
-    fig, axes = plt.subplots(1, len(panels), figsize=(7 * len(panels), 0.75 * n_rows + 2.6), sharex=True, squeeze=False)
+    # A single panel gets a wider figure and a two-row legend, so the legend strip is never cut off at the edges.
+    one = len(panels) == 1
+    fig, axes = plt.subplots(1, len(panels), figsize=(10 if one else 7 * len(panels), 0.75 * n_rows + (3.0 if one else 2.6)),
+                             sharex=True, squeeze=False)
     for ax, (title, mm) in zip(axes[0], means.items()):
         split_panel(ax, mm)
         ax.set_title(title[0].upper() + title[1:], fontsize=11)
@@ -188,10 +191,10 @@ def reward_split(runs, out, windows=None, fname='08_reward_split.png', panels=No
     uniq = dict(zip(labels, handles))
     order = ['Net reward', *[n for n, _ in TERMS.values()]]
     height = fig.get_size_inches()[1]
-    fig.legend([uniq[k] for k in order if k in uniq], [k for k in order if k in uniq], fontsize=9, ncol=len(order),
-               loc='lower center', frameon=False)
+    fig.legend([uniq[k] for k in order if k in uniq], [k for k in order if k in uniq], fontsize=9,
+               ncol=3 if one else len(order), loc='lower center', frameon=False)
     fig.suptitle('Reward split: gains (right of 0) minus penalties (left of 0); mean of the seeds', fontsize=12)
-    fig.tight_layout(rect=(0, 0.4 / height, 1, 1))
+    fig.tight_layout(rect=(0, (0.7 if one else 0.4) / height, 1, 1))
     fig.savefig(out / fname, dpi=150)
     plt.close(fig)
     return fname
@@ -276,11 +279,13 @@ if __name__ == '__main__':
     # Training graphs show the agents only, in real units (user, 18 Nov 2026: "for training no need to compare with
     # the baseline"): no Always ACTIVE line, no % of Always ACTIVE graphs. The tables below still list Always ACTIVE.
     agents = {k: v for k, v in runs.items() if k[0] != 'always-active'}
+    n_ep = min(len(df) for df in agents.values())  # 600 complete training episodes per seed
     made = [figure(agents, 'reward', 'Reward (points per SBS per step)', 'Training reward', '01_reward.png', G),
             figure(agents, 'served_sinr_db', 'Served SINR (dB)', 'Served SINR', '02_served_sinr.png', G, classes=True, ylim=(-3, 30)),
             figure(agents, 'power_w', 'SBS power consumption (W)', 'SBS power consumption', '03_sbs_power.png', G),
             figure(agents, 'ee_mbit_per_j', 'SBS EE (Mbit/J)', 'SBS energy efficiency', '04_ee.png', G),
             figure(agents, 'drop_pct', 'Packet drop (%)', 'Packet drop', '05_packet_drop.png', G, hlines=[(5, 'QoS limit 5%')]),
-            reward_split(agents, G)]
+            # One reward split over the whole training (user, 18 Nov): every training episode of every seed.
+            reward_split(agents, G, {f'all {n_ep} training episodes': (0, n_ep - 1)})]
     tables(runs, args.out)
     print('written', ', '.join(made))
