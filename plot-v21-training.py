@@ -1,10 +1,9 @@
 """v21 training graphs and tables in the previous student's layout (supervisor, 10 Nov 2026).
 
 Graphs (x = training episode, v9 look: 25-episode trailing moving average, bold = mean of the 5 seeds, band = lowest
-to highest seed, Always ACTIVE = dashed grey on the same episodes):
-  01 reward (real units), 02 served SINR with the SINR class lines, 03 SBS energy (% of Always ACTIVE),
-  04 SBS energy efficiency (% of Always ACTIVE), 05 packet drop, 06 SBS power, 07 SBS energy efficiency,
-  08 reward split (bar chart: the five reward terms + the reward per method, first / middle / last 50 episodes).
+to highest seed; agents only, real units, no Always ACTIVE line - user 18 Nov 2026):
+  01 reward (real units), 02 served SINR with the SINR class lines, 03 SBS power (W), 04 SBS energy efficiency
+  (Mbit/J), 05 packet drop, 08 reward split (stacked bars, first / middle / last 50 episodes).
 Tables: first 50 / middle 50 / last 50 training episodes (training_tables.txt, csv/training_windows.csv).
 
 Per episode the values are network level over the 5 SBSs: reward = mean points per SBS per step; power = mean SBS
@@ -274,13 +273,14 @@ if __name__ == '__main__':
     pd.concat({k: v for k, v in runs.items()}, names=['method', 'seed', 'episode']).to_csv(args.out / 'csv' / 'training_episodes.csv')
 
     # ---- graphs (short titles, units in brackets) ----
-    made = [figure(runs, 'reward', 'Reward (points per SBS per step)', 'Training reward', '01_reward.png', G),
-            figure(runs, 'served_sinr_db', 'Served SINR (dB)', 'Served SINR', '02_served_sinr.png', G, classes=True, ylim=(-3, 30)),
-            figure(runs, 'power_w', 'SBS energy (% of Always ACTIVE)', 'SBS energy vs Always ACTIVE', '03_energy_pct.png', G, pct=True),
-            figure(runs, 'ee_mbit_per_j', 'SBS EE (% of Always ACTIVE)', 'SBS energy efficiency vs Always ACTIVE', '04_ee_pct.png', G, pct=True),
-            figure(runs, 'drop_pct', 'Packet drop (%)', 'Packet drop', '05_packet_drop.png', G, hlines=[(5, 'QoS limit 5%')]),
-            figure(runs, 'power_w', 'SBS power (W)', 'SBS power', '06_sbs_power.png', G),
-            figure(runs, 'ee_mbit_per_j', 'SBS EE (Mbit/J)', 'SBS energy efficiency', '07_ee.png', G),
-            reward_split(runs, G)]
+    # Training graphs show the agents only, in real units (user, 18 Nov 2026: "for training no need to compare with
+    # the baseline"): no Always ACTIVE line, no % of Always ACTIVE graphs. The tables below still list Always ACTIVE.
+    agents = {k: v for k, v in runs.items() if k[0] != 'always-active'}
+    made = [figure(agents, 'reward', 'Reward (points per SBS per step)', 'Training reward', '01_reward.png', G),
+            figure(agents, 'served_sinr_db', 'Served SINR (dB)', 'Served SINR', '02_served_sinr.png', G, classes=True, ylim=(-3, 30)),
+            figure(agents, 'power_w', 'SBS power consumption (W)', 'SBS power consumption', '03_sbs_power.png', G),
+            figure(agents, 'ee_mbit_per_j', 'SBS EE (Mbit/J)', 'SBS energy efficiency', '04_ee.png', G),
+            figure(agents, 'drop_pct', 'Packet drop (%)', 'Packet drop', '05_packet_drop.png', G, hlines=[(5, 'QoS limit 5%')]),
+            reward_split(agents, G)]
     tables(runs, args.out)
     print('written', ', '.join(made))
