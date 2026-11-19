@@ -136,6 +136,7 @@ def main():
     ap.add_argument('--target-sync',type=int,default=ddqn.TARGET_UPDATE_INTERVAL)
     ap.add_argument('--n-step',type=int,default=1,help='n-step returns for DDQN and (v20) Q-learning; 1 = plain one-step update (DDQN up to v17, Q-learning up to v19); the CP2 reward is unchanged')
     ap.add_argument('--q-watkins',action='store_true',help='v21 Q fix: Q-learning n-step window stops at the first non-greedy (exploratory) action (Watkins), so random sleeps do not poison the return')
+    ap.add_argument('--q-init',type=float,default=0.0,help='v21q2 Q fix: starting value of every Q-table entry (about the expected return, reward/(1-gamma) in learning units); 0 = old zero start, under which the greedy policy never slept')
     ap.add_argument('--fed-same-init',action='store_true',help='v20: every federated agent starts from the same model (agent 0), as in standard FedAvg')
     ap.add_argument('--replay-capacity',type=int,default=ddqn.REPLAY_CAPACITY)
     ap.add_argument('--hidden',type=int,nargs=2,default=[64,64])
@@ -167,7 +168,8 @@ def main():
                                lr_final_fraction=args.ppo_lr_final,anneal_updates=math.ceil(args.episodes*args.steps/args.ppo_rollout),
                                target_kl=args.ppo_target_kl,value_norm=args.ppo_value_norm,value_clip=args.ppo_value_clip)
         if args.algo=='qlearning':
-            return rl.QLearningAgent(learning_rate=args.lr,gamma=args.gamma,explore_active_prob=args.explore_active_prob,n_step=args.n_step,watkins=args.q_watkins)
+            return rl.QLearningAgent(learning_rate=args.lr,gamma=args.gamma,explore_active_prob=args.explore_active_prob,n_step=args.n_step,watkins=args.q_watkins,
+                                     q_init=args.q_init)
         return ddqn.DDQNAgent(learning_rate=args.lr,gamma=args.gamma,batch_size=args.batch_size,replay_capacity=args.replay_capacity,
                               target_update_interval=args.target_sync,hidden=tuple(args.hidden),explore_active_prob=args.explore_active_prob,n_step=args.n_step,
                               loss_type=args.ddqn_loss)

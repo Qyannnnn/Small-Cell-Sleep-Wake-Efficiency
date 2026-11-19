@@ -2,9 +2,8 @@
 
 Test sets (every chosen model of the 5 training seeds; PPO with sampled actions; Always ACTIVE = one run, the same
 test episodes, so it is the reference for every seed):
-  1-test-seeds-load0.5  MAIN: 150 test seeds at load 0.5 -> x = test seed 0-149 (one 128 ms episode per seed)
-  2-load0.3 / 3-load1.0  the same 150 test seeds at load 0.3 / 1.0 (effect of load: graphs/09_load_effect.png)
-  4-random-load  the same seeds with load U(0.1, 1) per seed (generalisation)
+  1-test-seeds-random  MAIN: 150 test seeds, load U(0.1, 1) per seed -> x = test seed 0-149 (one 128 ms episode each)
+  2-load0.3 / 3-load0.5 / 4-load1.0  the same seeds at a fixed load (effect of load: graphs/09_load_effect.png)
   5-milan  the Milan week, 7 days x 144 episodes -> x = 10-minute slot 0-1007 (day after day)
 Graphs per set (v9 look: bold = mean of the 5 seeds, band = lowest to highest seed, Always ACTIVE dashed): 01 reward
 (real units), 02 served SINR + class lines, 03/04 SBS power consumption / EE (% of Always ACTIVE), 05 packet drop,
@@ -186,7 +185,7 @@ def power_ee_sinr_bars(runs, tag, out):
 # ---- effect of traffic load: energy saving and packet drop at the fixed loads 0.3 / 0.5 / 1.0 ----
 # Grouped bars, one bar per method at each load, from the test tables (mean of the 5 training seeds; drop whiskers =
 # lowest to highest seed). Saving = 100 - power as % of Always ACTIVE; Always ACTIVE saves 0 by definition.
-LOAD_SETS = {'2-load0.3': '0.3', '1-test-seeds-load0.5': '0.5', '3-load1.0': '1.0'}
+LOAD_SETS = {'2-load0.3': '0.3', '3-load0.5': '0.5', '4-load1.0': '1.0'}
 
 
 def load_effect(tab, out):
@@ -235,15 +234,14 @@ if __name__ == '__main__':
     (args.out / 'csv').mkdir(parents=True, exist_ok=True)
 
     # ---- the five test sets: folder reader, moving-average window, title suffix, x label ----
-    # Main test (user, 18 Nov 2026, as the usual report layout): the 150 test seeds at the medium load 0.5, so every
-    # seed has the same load and the lines are flat; loads 0.3 / 1.0 show the effect of load, the random load
-    # 0.1-1 and the Milan week show generalisation.
+    # Main test (user's final choice, 19 Nov 2026): the 150 test seeds with a random load 0.1-1 each (as in training,
+    # a new load every episode). Fixed loads 0.3 / 0.5 / 1.0 show the effect of load; the Milan week = real traffic.
     SEED_X, MILAN_X = 'Test seed', 'Milan episode (10-minute slot, 4-10 Nov 2013)'
     SETS = {
-        '1-test-seeds-load0.5': (plain(R / f'test-seeds-v21-load0.5_{args.ts}' / 'evaluation'), 11, 'load 0.5', SEED_X),
+        '1-test-seeds-random': (plain(R / f'test-seeds-v21_{args.ts}' / 'evaluation'), 11, 'random load 0.1-1', SEED_X),
         '2-load0.3': (plain(R / f'test-seeds-v21-load0.3_{args.ts}' / 'evaluation'), 11, 'load 0.3', SEED_X),
-        '3-load1.0': (plain(R / f'test-seeds-v21-load1.0_{args.ts}' / 'evaluation'), 11, 'load 1.0', SEED_X),
-        '4-random-load': (plain(R / f'test-seeds-v21_{args.ts}' / 'evaluation'), 11, 'random load 0.1-1', SEED_X),
+        '3-load0.5': (plain(R / f'test-seeds-v21-load0.5_{args.ts}' / 'evaluation'), 11, 'load 0.5', SEED_X),
+        '4-load1.0': (plain(R / f'test-seeds-v21-load1.0_{args.ts}' / 'evaluation'), 11, 'load 1.0', SEED_X),
         '5-milan': (milan(R / f'final-v21-sinr-reward_{args.ts}' / 'evaluation'), 7, 'Milan week', MILAN_X)}
 
     tabs, kept = [], {}
@@ -279,9 +277,9 @@ if __name__ == '__main__':
         print('done', name, flush=True)
 
     # ---- reward split, main test seeds next to the real Milan week (one figure, as the user's example) ----
-    (rr, nr), (rm, nm) = kept['1-test-seeds-load0.5'], kept['5-milan']
+    (rr, nr), (rm, nm) = kept['1-test-seeds-random'], kept['5-milan']
     tr.reward_split(None, args.out / 'graphs', fname='08_reward_split_test_vs_milan.png',
-                    panels={f'Synthetic test seeds, load 0.5 ({nr} seeds)': (rr, 0, nr - 1),
+                    panels={f'Synthetic test seeds, random load 0.1-1 ({nr} seeds)': (rr, 0, nr - 1),
                             f'Real Milan traffic, 4-10 Nov 2013 ({nm} episodes)': (rm, 0, nm - 1)})
 
     tab = pd.concat(tabs)

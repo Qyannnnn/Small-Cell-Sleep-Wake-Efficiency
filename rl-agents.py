@@ -249,18 +249,24 @@ def discretise(state):
 
 
 class QTable(nn.Module):
-    def __init__(self):
+    def __init__(self, q_init=0.0):
         super().__init__()
-        self.q = nn.Parameter(torch.zeros(NUM_STATES, ACTION_DIM, dtype=torch.float64), requires_grad=False)
+        self.q = nn.Parameter(torch.full((NUM_STATES, ACTION_DIM), float(q_init), dtype=torch.float64), requires_grad=False)
         self.register_buffer('visits', torch.zeros(NUM_STATES, ACTION_DIM, dtype=torch.float64))
 
 
 class QLearningAgent:
-    def __init__(self, learning_rate=0.1, gamma=0.99, explore_active_prob=0.0, epsilon_start=1.0, n_step=1, watkins=False):
+    def __init__(self, learning_rate=0.1, gamma=0.99, explore_active_prob=0.0, epsilon_start=1.0, n_step=1, watkins=False,
+                 q_init=0.0):
         self.alpha, self.gamma = learning_rate, gamma
         self.explore_active_prob = explore_active_prob
         self.epsilon = epsilon_start
-        self.online_network = QTable()
+
+        # Starting value of every table entry (v21q2 fix, 19 Nov 2026). With 0 and positive rewards, the action tried
+        # most (ACTIVE: forced warm-up + exploration) climbs first and the greedy policy never sleeps
+        # (results/diag-v21q1-qtable_20261117-1033). Starting near the expected return (reward / (1 - gamma)) puts
+        # ACTIVE and the sleep modes level, so only experience decides. 0 = the old behaviour.
+        self.online_network = QTable(q_init)
         self.target_network = self.online_network  # tabular: no target table
         self.optimizer = _NoOptimizer()
         self.replay_buffer = _Rollout()  # holds the transitions waiting for their table update

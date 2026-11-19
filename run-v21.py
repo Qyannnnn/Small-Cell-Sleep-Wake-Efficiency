@@ -48,6 +48,12 @@ ap.add_argument('--checkpoint-every', default='50')
 ap.add_argument('--min-episode', default='200', help='First checkpoint considered by the checkpoint choice')
 ap.add_argument('--smoke', action='store_true', help='Pipeline test only: 2 episodes per test set / Milan day, 1 per fixed load')
 ap.add_argument('--q-n-step', default='16', help='Q-learning n-step (v21: 16; v21q1 rerun 15 Nov: 1 = one-step, see grid preset v21q1)')
+# v21q2 (19 Nov 2026, user: "fix the others if needed"): stricter checkpoint choice, the SAME for every agent. Test drops
+# ran above the 2-episode validation (PPO 4.9% at load 0.5, some models above 5%), so validation covers the whole
+# test load range with 3x the episodes and keeps a 1-point margin under the 5% QoS limit. Defaults = the v21 rule.
+ap.add_argument('--select-loads', nargs='+', default=['0.3', '0.7', '1.0'], help='Validation loads of the checkpoint choice')
+ap.add_argument('--select-episodes', default='2', help='Validation episodes per load')
+ap.add_argument('--drop-limit', default='5', help='Feasible = validation drop <= this %% at every load')
 args = ap.parse_args()
 
 ENV = 'v21'
@@ -229,9 +235,9 @@ say('phase 1 done')
 # ---- 2. checkpoint choice (+ always ACTIVE replay of the training episodes) ----
 # Greedy for DDQN, Q-learning and independent DDQN; PPO with sampled actions into ppo-sampled/, linked as its choice.
 def select_all(parallel):
-    common = ['--final-dir', FINAL, '--env', ENV, '--parallel', parallel, '--min-episode', args.min_episode]
-    if args.smoke:
-        common += ['--episodes', '1']
+    common = ['--final-dir', FINAL, '--env', ENV, '--parallel', parallel, '--min-episode', args.min_episode,
+              '--loads', *args.select_loads, '--drop-limit', args.drop_limit,
+              '--episodes', '1' if args.smoke else args.select_episodes]
     sh([PY, 'select-checkpoint.py', *common, '--skip', 'fed-ppo'], PIPE / 'selection.stdout')
     sh([PY, 'select-checkpoint.py', *common, '--sample-actions', '--only', 'fed-ppo', '--out', FINAL / 'ppo-sampled'],
        PIPE / 'selection-ppo-sampled.stdout')

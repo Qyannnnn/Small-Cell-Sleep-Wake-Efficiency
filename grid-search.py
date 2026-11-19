@@ -157,14 +157,26 @@ PRESETS = {
         weights=['1', '2', '3', '2', '0.2'],
         seeds=['13', '10013', '20013'], val_loads=['0.1', '0.3', '0.7', '1', '1.5'], select=['0.1', '0.3', '0.7', '1'], robust='1.5',
         tau=0.05, robust_margin=0.05, rule='reward-every-seed-every-load'),
+
+    # v21q2 (19 Nov 2026, user chose "fix Q-learning"): in v21q1 the greedy Q policy never slept: the table started at
+    # 0, ACTIVE was tried 53.6k times vs 0.8-3.9k per sleep mode and climbed first (diag-v21q1-qtable_20261117-1033).
+    # Now every entry starts near the expected return in learning units: Always ACTIVE earns ~0.8 per step x 1/(1-0.99)
+    # = ~80; agents ~0.6 -> ~60; searched at 40 and 80. Same budget and rules: 8 settings x 3 seeds, one-step updates.
+    'v21q2': dict(
+        grids={'qlearning': {'alpha': ['0.05', '0.1'], 'epsilon_horizon': ['20000', '40000'], 'q_init': ['40', '80']}},
+        fixed={'qlearning': {'gamma': '0.99', 'n_step': '1'}},
+        extra=['--fed-same-init'],
+        weights=['1', '2', '3', '2', '0.2'],
+        seeds=['13', '10013', '20013'], val_loads=['0.1', '0.3', '0.7', '1', '1.5'], select=['0.1', '0.3', '0.7', '1'], robust='1.5',
+        tau=0.05, robust_margin=0.05, rule='reward-every-seed-every-load'),
 }
 # Grid name -> trainer option ('w_loss' becomes the third reward weight).
 FLAG = {'lr': '--lr', 'alpha': '--lr', 'gamma': '--gamma', 'epsilon_horizon': '--epsilon-horizon', 'target_sync': '--target-sync',
-        'rollout': '--ppo-rollout', 'entropy': '--ppo-entropy', 'n_step': '--n-step', 'loss': '--ddqn-loss'}
+        'rollout': '--ppo-rollout', 'entropy': '--ppo-entropy', 'n_step': '--n-step', 'loss': '--ddqn-loss', 'q_init': '--q-init'}
 # Switch-type settings: one searched value stands for several trainer flags (v21 PPO options off / on).
 EXPAND = {'ppo_v21': {'off': [], 'on': ['--ppo-lr-final', '0.1', '--ppo-target-kl', '0.02', '--ppo-value-norm', '--ppo-value-clip']}}
 SHORT = {'lr': 'lr', 'alpha': 'a', 'gamma': 'g', 'epsilon_horizon': 'ke', 'target_sync': 'kt', 'rollout': 'ro', 'entropy': 'ent', 'w_loss': 'wl',
-         'n_step': 'n', 'loss': 'loss', 'ppo_v21': 'x'}
+         'n_step': 'n', 'loss': 'loss', 'ppo_v21': 'x', 'q_init': 'qi'}
 # Fixed for every agent in every preset.
 BASE = {'ddqn': ['--batch-size', '64', '--replay-capacity', '25000', '--hidden', '64', '64', '--warmup-active-episodes', '20',
                  '--explore-active-prob', '0.5'],
@@ -239,7 +251,7 @@ CFG_KEY = {'--algo': 'algo', '--lr': 'lr', '--gamma': 'gamma', '--epsilon-horizo
            '--warmup-active-episodes': 'warmup_active_episodes', '--explore-active-prob': 'explore_active_prob', '--hidden': 'hidden',
            '--weights': 'weights', '--n-step': 'n_step', '--ddqn-loss': 'ddqn_loss', '--fed-same-init': 'fed_same_init',
            '--ppo-lr-final': 'ppo_lr_final', '--ppo-target-kl': 'ppo_target_kl', '--ppo-value-norm': 'ppo_value_norm',
-           '--ppo-value-clip': 'ppo_value_clip'}
+           '--ppo-value-clip': 'ppo_value_clip', '--q-init': 'q_init'}
 _reusable = None
 
 

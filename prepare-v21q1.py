@@ -30,6 +30,9 @@ ap.add_argument('--new-ts', required=True)
 ap.add_argument('--old-grid', type=Path, required=True)
 ap.add_argument('--q-grid', type=Path, required=True)
 ap.add_argument('--merged-grid', type=Path, required=True)
+# v21q2 (19 Nov 2026): every agent is chosen again with the stricter rule and tested again, so only the finished
+# trainings (they hold the checkpoints) are linked; no old validation, choice or test is carried over.
+ap.add_argument('--training-only', action='store_true', help='Link only the trainings (+ the always ACTIVE replay)')
 args = ap.parse_args()
 
 
@@ -87,15 +90,16 @@ say(f'merged grid {M.name}: qlearning {q_best["best"]["qlearning"]["name"]} (fea
 
 # ---- 2. final folder: trainings, validations, tests (hard links); chosen models (real copies) ----
 OLD, NEW = R / f'final-v21-sinr-reward_{args.old_ts}', R / f'final-v21-sinr-reward_{args.new_ts}'
-for sub in ('training', 'evaluation', 'validation'):
+for sub in ('training',) if args.training_only else ('training', 'evaluation', 'validation'):
     copy_entries(OLD / sub, NEW / sub)
-copy_entries(OLD / 'selected', NEW / 'selected', real_copy=True)
-copy_entries(OLD / 'ppo-sampled' / 'validation', NEW / 'ppo-sampled' / 'validation')
-copy_entries(OLD / 'ppo-sampled' / 'selected', NEW / 'ppo-sampled' / 'selected', real_copy=True)
+if not args.training_only:
+    copy_entries(OLD / 'selected', NEW / 'selected', real_copy=True)
+    copy_entries(OLD / 'ppo-sampled' / 'validation', NEW / 'ppo-sampled' / 'validation')
+    copy_entries(OLD / 'ppo-sampled' / 'selected', NEW / 'ppo-sampled' / 'selected', real_copy=True)
 
 
-# ---- 3. the four test-set folders ----
-for name in ('test-seeds-v21', 'test-seeds-v21-load0.3', 'test-seeds-v21-load0.5', 'test-seeds-v21-load1.0'):
+# ---- 3. the four test-set folders (not with --training-only: every agent is tested again) ----
+for name in () if args.training_only else ('test-seeds-v21', 'test-seeds-v21-load0.3', 'test-seeds-v21-load0.5', 'test-seeds-v21-load1.0'):
     old, new = R / f'{name}_{args.old_ts}', R / f'{name}_{args.new_ts}'
     copy_entries(old / 'evaluation', new / 'evaluation')
     if not (new / 'test-set.csv').exists():
