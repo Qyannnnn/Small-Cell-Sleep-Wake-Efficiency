@@ -3,7 +3,7 @@
 Graphs (x = training episode, v9 look: 25-episode trailing moving average, bold = mean of the 5 seeds, band = lowest
 to highest seed; agents only, real units, no Always ACTIVE line - user 18 Nov 2026):
   01 reward (real units), 02 served SINR with the SINR class lines, 03 SBS power (W), 04 SBS energy efficiency
-  (Mbit/J), 05 packet drop, 08 reward split (stacked bars, one panel over all training episodes).
+  (Mbit/J), 05 packet drop, 08 reward split (stacked bars, last 50 episodes = converged part).
 Tables: first 50 / middle 50 / last 50 training episodes (training_tables.txt, csv/training_windows.csv).
 
 Per episode the values are network level over the 5 SBSs: reward = mean points per SBS per step; power = mean SBS
@@ -285,7 +285,9 @@ if __name__ == '__main__':
             figure(agents, 'power_w', 'SBS power consumption (W)', 'SBS power consumption', '03_sbs_power.png', G),
             figure(agents, 'ee_mbit_per_j', 'SBS EE (Mbit/J)', 'SBS energy efficiency', '04_ee.png', G),
             figure(agents, 'drop_pct', 'Packet drop (%)', 'Packet drop', '05_packet_drop.png', G, hlines=[(5, 'QoS limit 5%')]),
-            # One reward split over the whole training (user, 18 Nov): every training episode of every seed.
-            reward_split(agents, G, {f'all {n_ep} training episodes': (0, n_ep - 1)})]
+            # One reward split, over the CONVERGED part of training (user, 19 Nov): the last 50 episodes, where the
+            # curves are flat (same window as the tables). The whole-training mean mixed in the negative exploration
+            # phase (fed-DDQN: -19 at the start, +254 at the end -> mean +11) and hid how good the final agents are.
+            reward_split(agents, G, {f'last 50 training episodes ({n_ep - 50}-{n_ep - 1}, converged)': (n_ep - 50, n_ep - 1)})]
     tables(runs, args.out)
     print('written', ', '.join(made))
