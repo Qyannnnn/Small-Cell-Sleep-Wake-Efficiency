@@ -116,6 +116,38 @@ def text(tab):
     return lines
 
 
+# ---- reward and packet drop of one test set as bars (user, 19 Nov 2026) ----
+# Per test seed these two jump with each seed's radio conditions, also for Always ACTIVE (pilot 19 Nov: a hard seed
+# stays hard even in 8x longer episodes), so they are shown as one bar per method: mean over all test episodes,
+# whisker = lowest to highest of the 5 trained models. Power and EE stay as per-seed lines (% of Always ACTIVE).
+def reward_drop_bars(part, tag, out):
+    import matplotlib.pyplot as plt
+    methods = [*METHODS, 'always-active']
+    rows = [part[part['method'] == tr.LABEL[m]].iloc[0] for m in methods]
+    fig, axes = plt.subplots(1, 2, figsize=(12, 4.6))
+    for ax, (k, lo, hi, label) in zip(axes, (('reward', 'reward_min', 'reward_max', 'Reward (points per SBS per step)'),
+                                             ('drop_pct', 'drop_min', 'drop_max', 'Packet drop (%)'))):
+        y = [r[k] for r in rows]
+        err = np.clip([[r[k] - r[lo] for r in rows], [r[hi] - r[k] for r in rows]], 0, None)
+        x = np.arange(len(methods))
+        ax.bar(x, y, 0.65, yerr=err, capsize=4, color=[tr.COLOR[m] for m in methods], zorder=3)
+        for xv, yv, top in zip(x, y, np.array(y) + err[1]):
+            ax.annotate(f'{yv:.1f}', (xv, top), xytext=(0, 2), textcoords='offset points', ha='center', fontsize=8)
+        ax.set_xticks(x)
+        ax.set_xticklabels([tr.LABEL[m].replace(' ', '\n', 1) for m in methods], fontsize=8)
+        ax.set_ylabel(label)
+        ax.grid(alpha=.3, axis='y', zorder=0)
+    axes[1].axhline(5, color='red', ls=':', lw=1.2, zorder=4)
+    axes[1].text(1.0, 5, ' QoS limit 5%', color='red', va='bottom', fontsize=8, transform=axes[1].get_yaxis_transform())
+    axes[0].set_title(f'Test reward ({tag})', fontsize=11)
+    axes[1].set_title(f'Packet drop ({tag})', fontsize=11)
+    fig.text(0.5, 0.01, 'Bar = mean over all test episodes and the 5 trained models; whisker = lowest to highest model',
+             ha='center', fontsize=8, color='#555555')
+    fig.tight_layout(rect=(0, 0.04, 1, 1))
+    fig.savefig(out / '10_reward_drop_bars.png', dpi=150)
+    plt.close(fig)
+
+
 # ---- effect of traffic load: energy saving and packet drop at the fixed loads 0.3 / 0.5 / 1.0 ----
 # Grouped bars, one bar per method at each load, from the test tables (mean of the 5 training seeds; drop whiskers =
 # lowest to highest seed). Saving = 100 - power as % of Always ACTIVE; Always ACTIVE saves 0 by definition.
@@ -195,8 +227,7 @@ if __name__ == '__main__':
         # power, so one graph; no separate watts graph for the tests (the watts are in test_tables.txt).
         tr.figure(runs, 'power_w', 'SBS power consumption (% of Always ACTIVE)', f'SBS power consumption vs Always ACTIVE ({tag})',
                   '03_power_pct.png', G, pct=True)
-        tr.figure(runs, 'ee_mbit_per_j', 'SBS EE (% of Always ACTIVE)', f'SBS energy efficiency vs Always ACTIVE ({tag})',
-                  '04_ee_pct.png', G, pct=True)
+        # EE in real units only (user, 19 Nov 2026: "% of Always ACTIVE only for power consumption") -> 07_ee below.
         tr.figure(runs, 'drop_pct', 'Packet drop (%)', f'Packet drop ({tag})', '05_packet_drop.png', G,
                   hlines=[(5, 'QoS limit 5%')])
         tr.figure(runs, 'ee_mbit_per_j', 'SBS EE (Mbit/J)', f'SBS energy efficiency ({tag})', '07_ee.png', G)
@@ -208,6 +239,7 @@ if __name__ == '__main__':
         pd.concat({k: v for k, v in runs.items()}, names=['method', 'seed', 'episode']).to_csv(
             args.out / 'csv' / f'test_episodes_{name}.csv')
         tabs.append(table(name, runs))
+        reward_drop_bars(tabs[-1], tag, G)
         print('done', name, flush=True)
 
     # ---- reward split, main test seeds next to the real Milan week (one figure, as the user's example) ----
