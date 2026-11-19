@@ -36,8 +36,18 @@ ap.add_argument('--env', default='v9', choices=list(envs.ENVS), help='Network se
 ap.add_argument('--models', default='training',
                 help='Folder under --final-dir whose <method>-seed<s>/agent-<i>.pt are tested (v19: selected = the chosen checkpoints)')
 ap.add_argument('--sample-actions', action='store_true', help='PPO only: sample actions instead of argmax (evaluate-ddqn.py)')
+ap.add_argument('--steps', type=int, default=0,
+                help='Test episode length in 1 ms steps (0 = the env value, 128). Longer test episodes average out short '
+                     'traffic bursts, so each test seed gives a steadier value (user, 19 Nov 2026); the models are unchanged')
+ap.add_argument('--methods', nargs='+', default=None,
+                help='Only these methods (e.g. always-active fed-ddqn); default every model + always ACTIVE')
 args = ap.parse_args()
-COMMON = envs.ENVS[args.env]['args']
+
+# ---- network settings; --steps replaces the env's episode length (the policies have no time-in-episode input) ----
+COMMON = list(envs.ENVS[args.env]['args'])
+if args.steps:
+    COMMON[COMMON.index('--steps') + 1] = str(args.steps)
+STEPS = int(COMMON[COMMON.index('--steps') + 1])
 NSBS = envs.ENVS[args.env]['sbs']
 FIN = args.final_dir.resolve()
 OUT = (args.output or HERE / 'results' / f'test-seeds-{FIN.name.split("_")[0].replace("final-", "")}_{time.strftime("%Y%m%d-%H%M")}').resolve()
@@ -79,6 +89,9 @@ def set_aside(d):
 
 runs = [(p.name.rsplit('-seed', 1)[0], p.name.rsplit('-seed', 1)[1], p) for p in sorted((FIN / args.models).glob('*-seed*'))
         if p.is_dir() and finished(p)]
+if args.methods:
+    runs = [r for r in runs if r[0] in args.methods]
+WITH_AA = not args.methods or 'always-active' in args.methods
 
 
 def evaluate(job):
@@ -99,8 +112,9 @@ def evaluate(job):
 
 if not args.plots_only:
     code_version.write(OUT)
-    say(f'{len(runs)} models + always ACTIVE x {args.n} test seeds (sim seeds {args.base}..{args.base + args.n - 1}, {LOADTXT}) -> {OUT}')
-    jobs = [('always-active', '', None)] + runs
+    say(f'{len(runs)} models{" + always ACTIVE" if WITH_AA else ""} x {args.n} test seeds of {STEPS} steps '
+        f'(sim seeds {args.base}..{args.base + args.n - 1}, {LOADTXT}) -> {OUT}')
+    jobs = ([('always-active', '', None)] if WITH_AA else []) + runs
     with ThreadPoolExecutor(args.parallel) as ex:
         for msg in ex.map(evaluate, jobs):
             say(msg)
