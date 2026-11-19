@@ -148,6 +148,41 @@ def reward_drop_bars(part, tag, out):
     plt.close(fig)
 
 
+# ---- power consumption, EE and served SINR of one test set as bars (user, 19 Nov 2026: bar version too) ----
+# Same layout as reward_drop_bars: per trained model the mean over all test episodes, bar = mean of the 5 models,
+# whisker = lowest to highest model. Power as % of Always ACTIVE on the same episodes (ratio of means, as the
+# tables); EE in Mbit/J and served SINR in dB with Always ACTIVE as its own bar.
+def power_ee_sinr_bars(runs, tag, out):
+    import matplotlib.pyplot as plt
+    methods = [*METHODS, 'always-active']
+    per_model = {m: [df[['power_w', 'ee_mbit_per_j', 'served_sinr_db']].mean() for (mm, _), df in runs.items() if mm == m]
+                 for m in methods}
+    aa_power = np.mean([v['power_w'] for v in per_model['always-active']])
+    panels = (('power', 'SBS power consumption (% of Always ACTIVE)', lambda v: 100 * v['power_w'] / aa_power),
+              ('ee', 'SBS EE (Mbit/J)', lambda v: v['ee_mbit_per_j']),
+              ('sinr', 'Served SINR (dB)', lambda v: v['served_sinr_db']))
+    fig, axes = plt.subplots(1, 3, figsize=(16, 4.6))
+    x = np.arange(len(methods))
+    for ax, (_, label, f) in zip(axes, panels):
+        vals = [[f(v) for v in per_model[m]] for m in methods]
+        y = np.array([np.mean(v) for v in vals])
+        err = np.clip([y - [min(v) for v in vals], [max(v) for v in vals] - y], 0, None)
+        ax.bar(x, y, 0.65, yerr=err, capsize=4, color=[tr.COLOR[m] for m in methods], zorder=3)
+        for xv, yv, top in zip(x, y, y + err[1]):
+            ax.annotate(f'{yv:.1f}' if yv >= 10 else f'{yv:.2f}', (xv, top), xytext=(0, 2), textcoords='offset points',
+                        ha='center', fontsize=8)
+        ax.set_xticks(x)
+        ax.set_xticklabels([tr.LABEL[m].replace(' ', '\n', 1) for m in methods], fontsize=8)
+        ax.set_ylabel(label)
+        ax.set_title(f'{label.split(" (")[0]} ({tag})', fontsize=11)
+        ax.grid(alpha=.3, axis='y', zorder=0)
+    fig.text(0.5, 0.01, 'Bar = mean over all test episodes and the 5 trained models; whisker = lowest to highest model',
+             ha='center', fontsize=8, color='#555555')
+    fig.tight_layout(rect=(0, 0.04, 1, 1))
+    fig.savefig(out / '11_power_ee_sinr_bars.png', dpi=150)
+    plt.close(fig)
+
+
 # ---- effect of traffic load: energy saving and packet drop at the fixed loads 0.3 / 0.5 / 1.0 ----
 # Grouped bars, one bar per method at each load, from the test tables (mean of the 5 training seeds; drop whiskers =
 # lowest to highest seed). Saving = 100 - power as % of Always ACTIVE; Always ACTIVE saves 0 by definition.
@@ -240,6 +275,7 @@ if __name__ == '__main__':
             args.out / 'csv' / f'test_episodes_{name}.csv')
         tabs.append(table(name, runs))
         reward_drop_bars(tabs[-1], tag, G)
+        power_ee_sinr_bars(runs, tag, G)
         print('done', name, flush=True)
 
     # ---- reward split, main test seeds next to the real Milan week (one figure, as the user's example) ----
