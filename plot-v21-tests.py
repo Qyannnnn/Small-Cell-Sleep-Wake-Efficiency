@@ -230,6 +230,8 @@ if __name__ == '__main__':
     ap.add_argument('--ts', default='20261112-2115', help='Time stamp of the v21 run folders')
     ap.add_argument('--seeds', nargs='+', default=['13', '10013', '20013', '30013', '40013'])
     ap.add_argument('--out', type=Path, required=True)
+    ap.add_argument('--no-milan', action='store_true',
+                    help='Leave out the Milan week (e.g. while its tests are still running); the 150-seed sets only')
     args = ap.parse_args()
     (args.out / 'csv').mkdir(parents=True, exist_ok=True)
 
@@ -243,6 +245,10 @@ if __name__ == '__main__':
         '3-load0.5': (plain(R / f'test-seeds-v21-load0.5_{args.ts}' / 'evaluation'), 11, 'load 0.5', SEED_X),
         '4-load1.0': (plain(R / f'test-seeds-v21-load1.0_{args.ts}' / 'evaluation'), 11, 'load 1.0', SEED_X),
         '5-milan': (milan(R / f'final-v21-sinr-reward_{args.ts}' / 'evaluation'), 7, 'Milan week', MILAN_X)}
+
+    # ---- optional: skip the Milan week (its tests finish last) ----
+    if args.no_milan:
+        del SETS['5-milan']
 
     tabs, kept = [], {}
     for name, (folder_of, win, tag, xlabel) in SETS.items():
@@ -277,10 +283,11 @@ if __name__ == '__main__':
         print('done', name, flush=True)
 
     # ---- reward split, main test seeds next to the real Milan week (one figure, as the user's example) ----
-    (rr, nr), (rm, nm) = kept['1-test-seeds-random'], kept['5-milan']
-    tr.reward_split(None, args.out / 'graphs', fname='08_reward_split_test_vs_milan.png',
-                    panels={f'Synthetic test seeds, random load 0.1-1 ({nr} seeds)': (rr, 0, nr - 1),
-                            f'Real Milan traffic, 4-10 Nov 2013 ({nm} episodes)': (rm, 0, nm - 1)})
+    if '5-milan' in kept:
+        (rr, nr), (rm, nm) = kept['1-test-seeds-random'], kept['5-milan']
+        tr.reward_split(None, args.out / 'graphs', fname='08_reward_split_test_vs_milan.png',
+                        panels={f'Synthetic test seeds, random load 0.1-1 ({nr} seeds)': (rr, 0, nr - 1),
+                                f'Real Milan traffic, 4-10 Nov 2013 ({nm} episodes)': (rm, 0, nm - 1)})
 
     tab = pd.concat(tabs)
     load_effect(tab, args.out / 'graphs')
