@@ -45,11 +45,6 @@ _pem = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_pem)
 smooth, WINDOW = _pem.smooth, _pem.WINDOW
 
-# Shading switch. True (default) = seed band + grey warm-up area, as before.
-# False = lines only (user, 20 Nov 2026, report set): plot-v21-report.py also replaces smooth with "no smoothing",
-# so each line is the plain mean of the 5 trained models per episode / test seed.
-SHADE = True
-
 
 # ---- one run -> one row per episode ----
 # episodes.csv has one row per SBS per episode; served SINR and the reward terms are only in steps.csv (one row per
@@ -113,8 +108,7 @@ def figure(runs, key, ylabel, title, fname, out, pct=False, hlines=(), classes=F
             ax.plot(x, smooth(mean), lw=2, ls='--', color=COLOR[m], label=LABEL[m], zorder=4)
             continue
         sm = arr if pct else np.array([smooth(r) for r in arr])  # pct rows are already smoothed (see series)
-        if SHADE:
-            ax.fill_between(x, np.nanmin(sm, 0), np.nanmax(sm, 0), color=COLOR[m], alpha=.2, lw=0, zorder=1)
+        ax.fill_between(x, np.nanmin(sm, 0), np.nanmax(sm, 0), color=COLOR[m], alpha=.2, lw=0, zorder=1)
         ax.plot(x, mean if pct else smooth(mean), lw=1.8, color=COLOR[m], label=LABEL[m], zorder=3)
     if pct:
         ax.axhline(100, color=COLOR['always-active'], ls='--', lw=2, label='Always ACTIVE')
@@ -126,7 +120,7 @@ def figure(runs, key, ylabel, title, fname, out, pct=False, hlines=(), classes=F
             ax.axhline(yv, color='red', ls=':', lw=1.2)
             ax.text(1.0, yv, f' {lab}', color='red', va='bottom', fontsize=8, transform=ax.get_yaxis_transform())
         ax.text(1.0, 0, ' Poor', color='red', va='top', fontsize=8, transform=ax.get_yaxis_transform())
-    if WARMUP and SHADE:
+    if WARMUP:
         ax.axvspan(0, WARMUP, color='#bbbbbb', alpha=.35, lw=0, label='Warm-up')
     if ylim:
         ax.set_ylim(*ylim)

@@ -14,18 +14,23 @@ Units (user, 20 Nov 2026): power = total of the 5 SBSs (5 x the per-SBS mean the
 for per-SBS and total power.
 plus all_graphs.pdf = the 10 graphs in this order, one per page.
 
-Style (user, 20 Nov 2026: "real values, remove all smoothing and the shade, only lines"): each line = the plain mean
-of the 5 trained models per training episode / test seed, NO moving average, NO model band, NO warm-up shading.
-Power % of Always ACTIVE = per episode / seed, agent power / Always ACTIVE power on the same episode, mean of 5 models.
+Main test set = 150 seeds at FIXED load 0.5 (user, 20 Nov 2026); 2-testing/11 = power on the random-load set (extra).
+
+Style (user, 20 Nov 2026: "smoothen a bit, real result at the back"): faint thin line = the real value (mean of the 5
+trained models per training episode / test seed); bold line = its moving average (training 25 episodes trailing,
+test 11 seeds centred). NO model band, NO warm-up shading (user: no shade).
 
 Usage: python3 plot-v21-report.py --ts 20261119-1449 --out results/v21q2-report-graphs_<ts>"""
 import argparse
+import functools
 import importlib.util
 from pathlib import Path
 
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
+import matplotlib.ticker
+import numpy as np
 from matplotlib.backends.backend_pdf import PdfPages
 
 HERE = Path(__file__).resolve().parent
@@ -46,14 +51,65 @@ tt = load('tt', HERE / 'plot-v21-tests.py')
 N_SBS = 5  # per_episode keeps only episodes where all 5 SBSs finished
 
 
-# ---- real values only: no smoothing, no shading (both module copies) ----
-def no_smoothing(y):
-    return y
+# ---- moving-average windows of the bold line (user, 20 Nov 2026: "smoothen a bit, real result at the back") ----
+# Training: 25 episodes, trailing (as v9). Test seeds: 11 seeds, centred (seeds are separate scenarios, no time order).
+TRAIN_WINDOW, TEST_WINDOW = 25, 11
 
 
-for _mod in (tr, tt.tr):
-    _mod.smooth = no_smoothing
-    _mod.SHADE = False
+# ---- one line graph: faint real line + bold moving average, nothing shaded ----
+# Per x (training episode / test seed): y = mean of the 5 trained models (real value) = faint thin line at the back.
+# Bold line = moving average of that same y. No model band, no warm-up shading. Always ACTIVE = dashed, same treatment.
+# pct: 100 x (mean of the models) / (mean of Always ACTIVE) on the same x, against a dashed 100% line.
+def line_figure(runs, key, ylabel, title, fname, out, xlabel, window, centered,
+                pct=False, classes=False, ylim=None, ystep=None):
+    def mean_of(method, n):
+        rows = [df[key].reindex(np.arange(n)).to_numpy(float) for (m, _), df in sorted(runs.items()) if m == method]
+        return np.nanmean(rows, axis=0)
+
+    n = min(int(df.index.max()) + 1 for df in runs.values())
+    x = np.arange(n)
+    aa = mean_of('always-active', n) if any(m == 'always-active' for m, _ in runs) else None
+    fig, ax = plt.subplots(figsize=(10, 5.2))
+
+    # ---- one faint + one bold line per method ----
+    for m in tr.LABEL:
+        if not any(mm == m for mm, _ in runs) or (pct and m == 'always-active'):
+            continue
+        y = mean_of(m, n)
+        if pct:
+            y = 100 * y / aa
+        is_aa = m == 'always-active'
+        ax.plot(x, y, lw=0.8, alpha=0.3, color=tr.COLOR[m], zorder=2)
+        ax.plot(x, tr._pem.smooth(y, window, centered), lw=2, ls='--' if is_aa else '-', color=tr.COLOR[m],
+                label=tr.LABEL[m], zorder=4 if is_aa else 3)
+
+    # ---- reference lines: 100% of Always ACTIVE, SINR classes ----
+    if pct:
+        ax.axhline(100, color=tr.COLOR['always-active'], ls='--', lw=2, label='Always ACTIVE')
+    if classes:  # SINR classes (supervisor): Excellent >= 20, Good 13-20, Fair 0-13, Poor < 0 dB
+        for yv, lab in tr.SINR_CLASSES:
+            ax.axhline(yv, color='red', ls=':', lw=1.2)
+            ax.text(1.0, yv, f' {lab}', color='red', va='bottom', fontsize=8, transform=ax.get_yaxis_transform())
+        ax.text(1.0, 0, ' Poor', color='red', va='top', fontsize=8, transform=ax.get_yaxis_transform())
+
+    # ---- axes ----
+    if ylim:
+        ax.set_ylim(*ylim)
+    if ystep:
+        ax.yaxis.set_major_locator(matplotlib.ticker.MultipleLocator(ystep))
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel(ylabel)
+    ax.set_title(title, fontsize=11)
+    ax.grid(alpha=.3)
+    ax.legend(fontsize=8, loc='best')
+    fig.tight_layout()
+    fig.savefig(out / fname, dpi=150)
+    plt.close(fig)
+    return fname
+
+
+train_figure = functools.partial(line_figure, xlabel='Training episode', window=TRAIN_WINDOW, centered=False)
+test_figure = functools.partial(line_figure, xlabel='Test seed', window=TEST_WINDOW, centered=True)
 
 # One graph per reward term: (column, name, file, y tick step). Ticks every 50 (user, 20 Nov 2026: at 100 some term
 # graphs had only 2-3 ticks); switching is tiny (0 to about -25), so it keeps automatic ticks.
@@ -65,10 +121,11 @@ TERM_GRAPHS = [('r_energy', 'Energy (E)', '06_term_energy.png', 50),
 
 
 # ---- the five reward-term graphs of one part (training or testing) ----
-def term_graphs(fig_mod, agents, out, title_prefix, tag=''):
+# plot = train_figure or test_figure (below).
+def term_graphs(plot, agents, out, title_prefix, tag=''):
     suffix = f' ({tag})' if tag else ''
-    return [fig_mod.figure(agents, key, f'{name} term (points per SBS per step)', f'{title_prefix}: {name}{suffix}',
-                           fname, out, ystep=step)
+    return [plot(agents, key, f'{name} term (points per SBS per step)', f'{title_prefix}: {name}{suffix}',
+                 fname, out, ystep=step)
             for key, name, fname, step in TERM_GRAPHS]
 
 
@@ -95,41 +152,52 @@ def training(final_dir, baseline_dir, out):
     n = min(len(df) for df in agents.values())
 
     # Reward and EE: y ticks every 100 (user, 20 Nov 2026); the other graphs keep their own ticks.
-    return [tr.figure(agents, 'reward', 'Reward (points per SBS per step)', 'Training reward', '01_reward.png', out, ystep=100),
+    return [train_figure(agents, 'reward', 'Reward (points per SBS per step)', 'Training reward', '01_reward.png', out,
+                         ystep=100),
             tr.reward_split(runs, out, {f'last 50 training episodes ({n - 50}-{n - 1}, converged)': (n - 50, n - 1)},
                             fname='02_reward_split.png'),
-            tr.figure(runs, 'ee_kbit_per_j', 'SBS EE (kbit/J)', 'SBS energy efficiency', '03_ee.png', out, ystep=100),
-            tr.figure(runs, 'power_total_w', 'Total power consumption of the 5 SBSs (W)', 'SBS power consumption',
-                      '04_power.png', out),
-            tr.figure(runs, 'served_sinr_db', 'Served SINR (dB)', 'Served SINR', '05_sinr.png', out,
-                      classes=True, ylim=(-3, 30)),
-            *term_graphs(tr, agents, out, 'Training reward term')]
+            train_figure(runs, 'ee_kbit_per_j', 'SBS EE (kbit/J)', 'SBS energy efficiency', '03_ee.png', out, ystep=100),
+            train_figure(runs, 'power_total_w', 'Total power consumption of the 5 SBSs (W)', 'SBS power consumption',
+                         '04_power.png', out),
+            train_figure(runs, 'served_sinr_db', 'Served SINR (dB)', 'Served SINR', '05_sinr.png', out,
+                         classes=True, ylim=(-3, 30)),
+            *term_graphs(train_figure, agents, out, 'Training reward term')]
 
 
-# ---- testing: 5 graphs on the main test set ----
-# 150 test seeds, one 128 ms episode each, random load 0.1-1 per seed; Always ACTIVE ran the same seeds.
-# Power is shown as % of Always ACTIVE on the same seeds (user), so its baseline is the dashed 100% line.
-def testing(ts, seeds, out):
-    t = tt.tr
-    t.XLABEL, t.WARMUP = 'Test seed', 0
-    runs = tt.read_set(tt.plain(R / f'test-seeds-v21_{ts}' / 'evaluation'), seeds)
+# ---- testing: graphs on the main test set = 150 seeds at FIXED load 0.5 ----
+# User, 20 Nov 2026: main test = the same load 0.5 on every seed (comparable with the supervisor's example, where the
+# seeds differ only in random traffic / radio details, not in load). One 128 ms episode per seed; Always ACTIVE ran
+# the same seeds. Power is % of Always ACTIVE on the same seeds (dashed 100% line).
+# Extra 11: power on the random-load test set (load 0.1-1 per seed) = how the agents adapt to changing traffic.
+def read_test_set(folder, seeds):
+    tt.tr.XLABEL, tt.tr.WARMUP = 'Test seed', 0
     # Always ACTIVE is one table stored under every seed; report_units always recomputes from the original columns,
     # so converting the same table more than once gives the same values.
-    runs = report_units(runs)
+    return report_units(tt.read_set(tt.plain(R / folder / 'evaluation'), seeds))
+
+
+def testing(ts, seeds, out):
+    runs = read_test_set(f'test-seeds-v21-load0.5_{ts}', seeds)
     agents = {k: v for k, v in runs.items() if k[0] != 'always-active'}
     n = min(len(df) for df in runs.values())
-    tag = f'{n} test seeds, random load 0.1-1'
+    tag = f'{n} test seeds, load 0.5'
 
-    return [t.figure(agents, 'reward', 'Reward (points per SBS per step)', f'Test reward ({tag})', '01_reward.png', out,
-                     ystep=100),
-            t.reward_split(runs, out, {f'all {tag}': (0, n - 1)}, fname='02_reward_split.png'),
-            t.figure(runs, 'ee_kbit_per_j', 'SBS EE (kbit/J)', f'SBS energy efficiency ({tag})', '03_ee.png', out,
-                     ystep=100),
-            t.figure(runs, 'power_w', 'SBS power consumption (% of Always ACTIVE)',
-                     f'SBS power consumption vs Always ACTIVE ({tag})', '04_power_pct.png', out, pct=True),
-            t.figure(runs, 'served_sinr_db', 'Served SINR (dB)', f'Served SINR ({tag})', '05_sinr.png', out,
-                     classes=True, ylim=(-3, 30)),
-            *term_graphs(t, agents, out, 'Test reward term', tag)]
+    rnd = read_test_set(f'test-seeds-v21_{ts}', seeds)
+    rnd_tag = f'{min(len(df) for df in rnd.values())} test seeds, random load 0.1-1'
+
+    return [test_figure(agents, 'reward', 'Reward (points per SBS per step)', f'Test reward ({tag})', '01_reward.png',
+                        out, ystep=100),
+            tt.tr.reward_split(runs, out, {f'all {tag}': (0, n - 1)}, fname='02_reward_split.png'),
+            test_figure(runs, 'ee_kbit_per_j', 'SBS EE (kbit/J)', f'SBS energy efficiency ({tag})', '03_ee.png', out,
+                        ystep=100),
+            test_figure(runs, 'power_w', 'SBS power consumption (% of Always ACTIVE)',
+                        f'SBS power consumption vs Always ACTIVE ({tag})', '04_power_pct.png', out, pct=True),
+            test_figure(runs, 'served_sinr_db', 'Served SINR (dB)', f'Served SINR ({tag})', '05_sinr.png', out,
+                        classes=True, ylim=(-3, 30)),
+            *term_graphs(test_figure, agents, out, 'Test reward term', tag),
+            test_figure(rnd, 'power_w', 'SBS power consumption (% of Always ACTIVE)',
+                        f'SBS power consumption vs Always ACTIVE ({rnd_tag})', '11_power_pct_random_load.png', out,
+                        pct=True)]
 
 
 # ---- one PDF with all graphs, one per page, in the order above ----
