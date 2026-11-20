@@ -14,9 +14,8 @@ Units (user, 20 Nov 2026): power = total of the 5 SBSs (5 x the per-SBS mean the
 for per-SBS and total power.
 plus all_graphs.pdf = the 10 graphs in this order, one per page.
 
-Training style as the earlier v21 graphs (plot-v21-training.py): bold = 25-episode trailing moving average of the mean of
-the 5 trained models, band = lowest to highest model. Test line graphs in the v9 look (user, 20 Nov 2026): faint = each
-test seed (mean of the 5 models), bold = centred 25-seed moving average, no model band (test_figure).
+Style as the earlier v21 graphs (plot-v21-training.py / plot-v21-tests.py): bold = mean of the 5 trained models,
+band = lowest to highest model, moving average 25 episodes (training, trailing) / 11 test seeds (centred).
 
 Usage: python3 plot-v21-report.py --ts 20261119-1449 --out results/v21q2-report-graphs_<ts>"""
 import argparse
@@ -56,64 +55,11 @@ TERM_GRAPHS = [('r_energy', 'Energy (E)', '06_term_energy.png', 50),
 
 
 # ---- the five reward-term graphs of one part (training or testing) ----
-# plot = the line-graph function of that part (training: tr.figure with seed band; testing: test_figure, v9 look).
-def term_graphs(plot, agents, out, title_prefix, tag=''):
+def term_graphs(fig_mod, agents, out, title_prefix, tag=''):
     suffix = f' ({tag})' if tag else ''
-    return [plot(agents, key, f'{name} term (points per SBS per step)', f'{title_prefix}: {name}{suffix}',
-                 fname, out, ystep=step)
+    return [fig_mod.figure(agents, key, f'{name} term (points per SBS per step)', f'{title_prefix}: {name}{suffix}',
+                           fname, out, ystep=step)
             for key, name, fname, step in TERM_GRAPHS]
-
-
-# ---- one TEST graph in the v9 look (user, 20 Nov 2026) ----
-# Test seeds are independent scenarios (own random load and traffic), so there is no trend along the x-axis. Per seed:
-# faint line = mean of the 5 trained models; bold = centred 25-seed moving average of it, for readability. No model
-# band (the min-max over the 5 models goes in the results tables). pct: per seed, 100 x mean of the models / Always
-# ACTIVE on the same seed, shown against the dashed 100% line.
-TEST_WINDOW = 25
-
-
-def test_figure(runs, key, ylabel, title, fname, out, pct=False, classes=False, ylim=None, ystep=None):
-    import numpy as np
-    import matplotlib.pyplot as plt
-    import matplotlib.ticker
-    smooth = functools.partial(tt.pem.smooth, window=TEST_WINDOW, centered=True)
-    aa = next((df[key] for (m, _), df in runs.items() if m == 'always-active'), None)
-    fig, ax = plt.subplots(figsize=(10, 5.2))
-    for m in tr.LABEL:
-        rows = [df[key] for (mm, _), df in sorted(runs.items()) if mm == m]
-        if not rows or (pct and m == 'always-active'):
-            continue
-        n = min(len(r) for r in rows)
-        x = np.arange(n)
-        y = np.nanmean([r.reindex(x).to_numpy(float) for r in rows], axis=0)
-        if pct:
-            y = 100 * y / aa.reindex(x).to_numpy(float)
-        is_aa = m == 'always-active'
-        color = tr.COLOR[m]
-        ax.plot(x, y, lw=0.8, alpha=0.3, color=color, zorder=2)
-        ax.plot(x, smooth(y), lw=2, ls='--' if is_aa else '-', color=color, label=tr.LABEL[m], zorder=4 if is_aa else 3)
-    if pct:
-        ax.axhline(100, color=tr.COLOR['always-active'], ls='--', lw=2, label='Always ACTIVE')
-    if classes:  # SINR classes (supervisor): Excellent >= 20, Good 13-20, Fair 0-13, Poor < 0 dB
-        for yv, lab in tr.SINR_CLASSES:
-            ax.axhline(yv, color='red', ls=':', lw=1.2)
-            ax.text(1.0, yv, f' {lab}', color='red', va='bottom', fontsize=8, transform=ax.get_yaxis_transform())
-        ax.text(1.0, 0, ' Poor', color='red', va='top', fontsize=8, transform=ax.get_yaxis_transform())
-    if ylim:
-        ax.set_ylim(*ylim)
-    if ystep:
-        ax.yaxis.set_major_locator(matplotlib.ticker.MultipleLocator(ystep))
-    ax.set_xlabel('Test seed')
-    ax.set_ylabel(ylabel)
-    ax.set_title(title, fontsize=11)
-    ax.grid(alpha=.3)
-    ax.legend(fontsize=8, loc='best')
-    fig.text(0.5, 0.005, f'Faint = each test seed (mean of the 5 trained models); bold = {TEST_WINDOW}-seed moving average',
-             ha='center', fontsize=8, color='#555555')
-    fig.tight_layout(rect=(0, 0.03, 1, 1))
-    fig.savefig(out / fname, dpi=150)
-    plt.close(fig)
-    return fname
 
 
 # ---- report units: total power of the 5 SBSs and EE in kbit/J (user, 20 Nov 2026) ----
@@ -147,7 +93,7 @@ def training(final_dir, baseline_dir, out):
                       '04_power.png', out),
             tr.figure(runs, 'served_sinr_db', 'Served SINR (dB)', 'Served SINR', '05_sinr.png', out,
                       classes=True, ylim=(-3, 30)),
-            *term_graphs(tr.figure, agents, out, 'Training reward term')]
+            *term_graphs(tr, agents, out, 'Training reward term')]
 
 
 # ---- testing: 5 graphs on the main test set ----
@@ -165,17 +111,16 @@ def testing(ts, seeds, out):
     n = min(len(df) for df in runs.values())
     tag = f'{n} test seeds, random load 0.1-1'
 
-    # Line graphs in the v9 look (test_figure: faint per seed + bold 25-seed average, no model band).
-    return [test_figure(agents, 'reward', 'Reward (points per SBS per step)', f'Test reward ({tag})', '01_reward.png', out,
-                        ystep=100),
+    return [t.figure(agents, 'reward', 'Reward (points per SBS per step)', f'Test reward ({tag})', '01_reward.png', out,
+                     ystep=100),
             t.reward_split(runs, out, {f'all {tag}': (0, n - 1)}, fname='02_reward_split.png'),
-            test_figure(runs, 'ee_kbit_per_j', 'SBS EE (kbit/J)', f'SBS energy efficiency ({tag})', '03_ee.png', out,
-                        ystep=100),
-            test_figure(runs, 'power_w', 'SBS power consumption (% of Always ACTIVE)',
-                        f'SBS power consumption vs Always ACTIVE ({tag})', '04_power_pct.png', out, pct=True),
-            test_figure(runs, 'served_sinr_db', 'Served SINR (dB)', f'Served SINR ({tag})', '05_sinr.png', out,
-                        classes=True, ylim=(-3, 30)),
-            *term_graphs(test_figure, agents, out, 'Test reward term', tag)]
+            t.figure(runs, 'ee_kbit_per_j', 'SBS EE (kbit/J)', f'SBS energy efficiency ({tag})', '03_ee.png', out,
+                     ystep=100),
+            t.figure(runs, 'power_w', 'SBS power consumption (% of Always ACTIVE)',
+                     f'SBS power consumption vs Always ACTIVE ({tag})', '04_power_pct.png', out, pct=True),
+            t.figure(runs, 'served_sinr_db', 'Served SINR (dB)', f'Served SINR ({tag})', '05_sinr.png', out,
+                     classes=True, ylim=(-3, 30)),
+            *term_graphs(t, agents, out, 'Test reward term', tag)]
 
 
 # ---- one PDF with all graphs, one per page, in the order above ----
