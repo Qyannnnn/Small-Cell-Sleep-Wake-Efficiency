@@ -66,3 +66,4 @@ overnight/
 
 # Keep timestamped research evidence
 !evidence/
+unused-code_*.zip
