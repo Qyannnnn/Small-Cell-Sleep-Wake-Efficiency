@@ -8,7 +8,7 @@
   04 SBS power consumption (% of Always ACTIVE), 05 served SINR (dB, with the SINR class lines)
 Both parts also get 06-10 = one graph per weighted reward term (user, 20 Nov 2026): energy (E), throughput (R),
 packet loss (L), delay (D), switching (C), signed points per SBS per step (the five add up to the reward graph);
-agents only like the reward graph; y ticks every 100 except switching (about 0 to -15, automatic ticks).
+agents only like the reward graph; y ticks every 50 except switching (about 0 to -25, automatic ticks).
 Units (user, 20 Nov 2026): power = total of the 5 SBSs (5 x the per-SBS mean the other scripts plot), EE in kbit/J
 (= 1000 x Mbit/J; EE = all bits delivered / all SBS energy, the same value either way). % of Always ACTIVE is the same
 for per-SBS and total power.
@@ -45,11 +45,12 @@ tr = load('tr_train', HERE / 'plot-v21-training.py')
 tt = load('tt', HERE / 'plot-v21-tests.py')
 N_SBS = 5  # per_episode keeps only episodes where all 5 SBSs finished
 
-# One graph per reward term: (column, name, file, y tick step). Switching is tiny, so it keeps automatic ticks.
-TERM_GRAPHS = [('r_energy', 'Energy (E)', '06_term_energy.png', 100),
-               ('r_throughput', 'Throughput (R)', '07_term_throughput.png', 100),
-               ('r_loss', 'Packet loss (L)', '08_term_packet_loss.png', 100),
-               ('r_delay', 'Delay (D)', '09_term_delay.png', 100),
+# One graph per reward term: (column, name, file, y tick step). Ticks every 50 (user, 20 Nov 2026: at 100 some term
+# graphs had only 2-3 ticks); switching is tiny (0 to about -25), so it keeps automatic ticks.
+TERM_GRAPHS = [('r_energy', 'Energy (E)', '06_term_energy.png', 50),
+               ('r_throughput', 'Throughput (R)', '07_term_throughput.png', 50),
+               ('r_loss', 'Packet loss (L)', '08_term_packet_loss.png', 50),
+               ('r_delay', 'Delay (D)', '09_term_delay.png', 50),
                ('r_switching', 'Switching (C)', '10_term_switching.png', None)]
 
 
