@@ -231,42 +231,75 @@ class PPOAgent:
 # Tabular Q-learning (discretised CP2 state)
 # ============================================================
 
-# Bin edges for the continuous CP2 state inputs; the mode comes from the one-hot block.
-BINS = dict(traffic=[0.1, 0.25, 0.5, 0.75], buffer=[0.05, 0.2, 0.5, 0.8], sinr=[1 / 3, 2 / 3],
-            dwell=[1e-9, 0.5], transition=[1e-9], mbs_free=[1 / 3, 2 / 3])
-_SIZES = [len(BINS['traffic']) + 1, len(BINS['buffer']) + 1, len(BINS['sinr']) + 1, 4,
-          len(BINS['dwell']) + 1, len(BINS['transition']) + 1, len(BINS['mbs_free']) + 1]
-NUM_STATES = int(np.prod(_SIZES))
+# Bin edges for the continuous CP2 state inputs; the mode comes from the one-hot block. Every table uses the same 10
+# state inputs, only grouped more or less finely.
+#   full  : the table up to v21q2, 5 x 5 x 3 x 4 x 3 x 2 x 3 = 5,400 states. After 600 training episodes only ~10% of its
+#           entries had been tried, ~10 times each (v21q2 check, 20 Nov 2026), so the values never settled.
+#   small : v21q3 (20 Nov 2026), 3 x 3 x 2 x 4 x 2 x 2 x 2 = 576 states. Edges from the states seen in v21q2 training:
+#           traffic / queue split near their thirds (0.22 / 0.41 and 0.17 / 0.54); SINR is 0 while asleep and
+#           0.33-0.99 otherwise (median ~0.65) -> 2 levels; dwell, transition and MBS capacity are almost always 0 or not.
+TABLES = {
+    'full': dict(traffic=[0.1, 0.25, 0.5, 0.75], buffer=[0.05, 0.2, 0.5, 0.8], sinr=[1 / 3, 2 / 3],
+                 dwell=[1e-9, 0.5], transition=[1e-9], mbs_free=[1 / 3, 2 / 3]),
+    'small': dict(traffic=[0.2, 0.4], buffer=[0.15, 0.5], sinr=[0.6],
+                  dwell=[1e-9], transition=[1e-9], mbs_free=[0.5]),
+}
+BINS = TABLES['full']  # kept for older callers
 
 
-def discretise(state):
+def table_sizes(table='full'):
+    b = TABLES[table]
+    return [len(b['traffic']) + 1, len(b['buffer']) + 1, len(b['sinr']) + 1, 4,
+            len(b['dwell']) + 1, len(b['transition']) + 1, len(b['mbs_free']) + 1]
+
+
+def num_states(table='full'):
+    return int(np.prod(table_sizes(table)))
+
+
+NUM_STATES = num_states('full')  # kept for older callers
+
+
+def table_for_size(n_states):
+    """The table design with this many states (evaluation rebuilds a saved Q-table from its shape)."""
+    return next(t for t in TABLES if num_states(t) == n_states)
+
+
+# ---- state -> table row ----
+def discretise(state, table='full'):
+    b = TABLES[table]
     s = np.asarray(state, dtype=np.float64)
-    parts = [int(np.digitize(s[0], BINS['traffic'])), int(np.digitize(s[1], BINS['buffer'])),
-             int(np.digitize(s[2], BINS['sinr'])), int(np.argmax(s[MODE])),
-             int(np.digitize(s[7], BINS['dwell'])), int(np.digitize(s[8], BINS['transition'])),
-             int(np.digitize(s[9], BINS['mbs_free']))]
-    return int(np.ravel_multi_index(parts, _SIZES))
+    parts = [int(np.digitize(s[0], b['traffic'])), int(np.digitize(s[1], b['buffer'])),
+             int(np.digitize(s[2], b['sinr'])), int(np.argmax(s[MODE])),
+             int(np.digitize(s[7], b['dwell'])), int(np.digitize(s[8], b['transition'])),
+             int(np.digitize(s[9], b['mbs_free']))]
+    return int(np.ravel_multi_index(parts, table_sizes(table)))
 
 
 class QTable(nn.Module):
-    def __init__(self, q_init=0.0):
+    def __init__(self, q_init=0.0, table='full'):
         super().__init__()
-        self.q = nn.Parameter(torch.full((NUM_STATES, ACTION_DIM), float(q_init), dtype=torch.float64), requires_grad=False)
-        self.register_buffer('visits', torch.zeros(NUM_STATES, ACTION_DIM, dtype=torch.float64))
+        n = num_states(table)
+        self.q = nn.Parameter(torch.full((n, ACTION_DIM), float(q_init), dtype=torch.float64), requires_grad=False)
+        self.register_buffer('visits', torch.zeros(n, ACTION_DIM, dtype=torch.float64))
 
 
 class QLearningAgent:
     def __init__(self, learning_rate=0.1, gamma=0.99, explore_active_prob=0.0, epsilon_start=1.0, n_step=1, watkins=False,
-                 q_init=0.0):
+                 q_init=0.0, table='full'):
         self.alpha, self.gamma = learning_rate, gamma
         self.explore_active_prob = explore_active_prob
         self.epsilon = epsilon_start
+
+        # Table design (TABLES above): only how the state is grouped into rows. The Q-learning rule, epsilon-greedy
+        # choice, action mask and FedAvg are the same for every design.
+        self.table = table
 
         # Starting value of every table entry (v21q2 fix, 19 Nov 2026). With 0 and positive rewards, the action tried
         # most (ACTIVE: forced warm-up + exploration) climbs first and the greedy policy never sleeps
         # (results/diag-v21q1-qtable_20261117-1033). Starting near the expected return (reward / (1 - gamma)) puts
         # ACTIVE and the sleep modes level, so only experience decides. 0 = the old behaviour.
-        self.online_network = QTable(q_init)
+        self.online_network = QTable(q_init, table)
         self.target_network = self.online_network  # tabular: no target table
         self.optimizer = _NoOptimizer()
         self.replay_buffer = _Rollout()  # holds the transitions waiting for their table update
@@ -288,6 +321,10 @@ class QLearningAgent:
     def sample_count(self):
         return float(self.online_network.visits.sum())
 
+    def row(self, state):
+        """Table row of a state under this agent's table design (agents saved before v21q3 have no .table: full)."""
+        return discretise(state, getattr(self, 'table', 'full'))
+
     def select_action(self, state, action_mask, explore=True):
         mask = np.asarray(action_mask) > 0.5
         feasible = np.flatnonzero(mask)
@@ -297,7 +334,7 @@ class QLearningAgent:
             if mask[0] and random.random() < self.explore_active_prob:
                 return 0
             return int(random.choice(feasible.tolist()))
-        q = self.online_network.q[discretise(state)].numpy().copy()
+        q = self.online_network.q[self.row(state)].numpy().copy()
         q[~mask] = -np.inf
         return int(np.argmax(q))
 
@@ -321,7 +358,7 @@ class QLearningAgent:
 
     def _is_greedy(self, state, action, action_mask):
         """True when the action is the table's best feasible action for this state (the Watkins test)."""
-        q = self.online_network.q[discretise(state)].numpy().copy()
+        q = self.online_network.q[self.row(state)].numpy().copy()
         q[~(np.asarray(action_mask) > 0.5)] = -np.inf
         return bool(q[int(action)] >= q.max())
 
@@ -349,7 +386,7 @@ class QLearningAgent:
         for item in self.replay_buffer.buffer:
             state, action, ret, next_state, done, next_mask = item[:6]
             disc = item[6] if len(item) > 6 else bootstrap  # n-step windows carry their own gamma^m (Watkins cut)
-            s, s2 = discretise(state), discretise(next_state)
+            s, s2 = self.row(state), self.row(next_state)
             nxt = q[s2].clone()
             nxt[torch.as_tensor(next_mask < 0.5)] = -math.inf
             target = ret + (0.0 if done else disc * float(nxt.max()))
@@ -430,4 +467,16 @@ if __name__ == '__main__':
     q5.online_network.q.data[discretise(s1)] = torch.tensor([6.0, 0, 0, 0], dtype=torch.float64)
     q5.store_transition(s0, 3, 1.0, s1, False, full, full); q5.train_step()
     assert abs(float(q5.online_network.q[discretise(s0), 3]) - (1 + .5 * 6)) < 1e-9
-    print(f'rl-agents self-test PASS (Q-table {NUM_STATES} states x {ACTION_DIM} actions; n-step Q-learning checked)')
+
+    # v21q3 small table: 576 rows, the same one-step Q-learning rule, and a saved table maps back to its design.
+    qs = QLearningAgent(learning_rate=1.0, gamma=0.5, n_step=1, table='small')
+    assert qs.online_network.q.shape == (576, ACTION_DIM) and table_for_size(576) == 'small' and table_for_size(5400) == 'full'
+    t0, t1 = row(0.1), row(0.5)  # traffic levels 0 and 2 of the small table
+    assert discretise(t0, 'small') != discretise(t1, 'small')
+    qs.online_network.q.data[discretise(t1, 'small')] = torch.tensor([6.0, 0, 0, 0], dtype=torch.float64)
+    qs.store_transition(t0, 3, 1.0, t1, False, full, full); qs.train_step()
+    assert abs(float(qs.online_network.q[discretise(t0, 'small'), 3]) - (1 + .5 * 6)) < 1e-9
+    qs2 = QLearningAgent(table='small'); QLearningAgent.federated_average([qs, qs2])
+    assert torch.equal(qs.online_network.q, qs2.online_network.q)
+    print(f'rl-agents self-test PASS (Q-table full {NUM_STATES} / small {num_states("small")} states x {ACTION_DIM} actions; '
+          f'n-step Q-learning checked)')

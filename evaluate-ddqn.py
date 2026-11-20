@@ -134,7 +134,10 @@ def main():
         saved=torch.load(path,map_location='cpu',weights_only=False)
         # Rebuild the agent type and network sizes it was trained with.
         saved_cfg=saved.get('config',{}); algo=saved_cfg.get('algo','ddqn'); hidden=tuple(saved_cfg.get('hidden',[64,64]))
-        a=rl.PPOAgent(hidden=hidden,initial_active_prob=0) if algo=='ppo' else rl.QLearningAgent() if algo=='qlearning' else ddqn.DDQNAgent(hidden=hidden)
+        # Q-learning: the table design follows from the saved table's row count (5,400 = full, 576 = small, v21q3).
+        a=(rl.PPOAgent(hidden=hidden,initial_active_prob=0) if algo=='ppo'
+           else rl.QLearningAgent(table=rl.table_for_size(saved['online']['q'].shape[0])) if algo=='qlearning'
+           else ddqn.DDQNAgent(hidden=hidden))
         agents.append(a)
         a.online_network.load_state_dict(saved['online'])
         if a.target_network is not a.online_network: a.target_network.load_state_dict(saved['target'])
