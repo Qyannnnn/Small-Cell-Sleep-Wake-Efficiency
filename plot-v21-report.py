@@ -60,11 +60,29 @@ TRAIN_WINDOW, TEST_WINDOW = 25, 11
 # Per x (training episode / test seed): y = mean of the 5 trained models (real value) = faint thin line at the back.
 # Bold line = moving average of that same y. No model band, no warm-up shading. Always ACTIVE = dashed, same treatment.
 # pct: 100 x (mean of the models) / (mean of Always ACTIVE) on the same x, against a dashed 100% line.
-def line_figure(runs, key, ylabel, title, fname, out, xlabel, window, centered,
+# key 'ee_kbit_per_j': per x, ALL bits delivered by the 5 models / ALL their SBS energy (ratio of sums, as the tables).
+# A plain mean of the 5 per-model EE values is pulled up by a model that sleeps a lot in that episode (tiny energy ->
+# huge EE) and makes the line jump.
+# warmup (training only): the forced-ACTIVE warm-up episodes 0..warmup-1 of DDQN and Q-learning get their own moving
+# average, so the bold line does not draw a slow fake slope across the sudden change when the warm-up ends.
+WARMUP_METHODS = ('fed-ddqn', 'ind-ddqn', 'fed-qlearning')
+
+
+def line_figure(runs, key, ylabel, title, fname, out, xlabel, window, centered, warmup=0,
                 pct=False, classes=False, ylim=None, ystep=None):
+    def column(method, col, n):
+        return [df[col].reindex(np.arange(n)).to_numpy(float) for (m, _), df in sorted(runs.items()) if m == method]
+
     def mean_of(method, n):
-        rows = [df[key].reindex(np.arange(n)).to_numpy(float) for (m, _), df in sorted(runs.items()) if m == method]
-        return np.nanmean(rows, axis=0)
+        if key == 'ee_kbit_per_j':
+            bits = np.nansum(column(method, 'delivered', n), axis=0) * tr.PACKET_BITS
+            return bits / np.nansum(column(method, 'energy_j', n), axis=0) / 1e3
+        return np.nanmean(column(method, key, n), axis=0)
+
+    def bold(method, y):
+        cut = warmup if method in WARMUP_METHODS else 0
+        parts = [y[:cut], y[cut:]] if cut else [y]
+        return np.concatenate([tr._pem.smooth(p, window, centered) for p in parts if len(p)])
 
     n = min(int(df.index.max()) + 1 for df in runs.values())
     x = np.arange(n)
@@ -80,7 +98,7 @@ def line_figure(runs, key, ylabel, title, fname, out, xlabel, window, centered,
             y = 100 * y / aa
         is_aa = m == 'always-active'
         ax.plot(x, y, lw=0.8, alpha=0.3, color=tr.COLOR[m], zorder=2)
-        ax.plot(x, tr._pem.smooth(y, window, centered), lw=2, ls='--' if is_aa else '-', color=tr.COLOR[m],
+        ax.plot(x, bold(m, y), lw=2, ls='--' if is_aa else '-', color=tr.COLOR[m],
                 label=tr.LABEL[m], zorder=4 if is_aa else 3)
 
     # ---- reference lines: 100% of Always ACTIVE, SINR classes ----
@@ -108,7 +126,8 @@ def line_figure(runs, key, ylabel, title, fname, out, xlabel, window, centered,
     return fname
 
 
-train_figure = functools.partial(line_figure, xlabel='Training episode', window=TRAIN_WINDOW, centered=False)
+train_figure = functools.partial(line_figure, xlabel='Training episode', window=TRAIN_WINDOW, centered=False,
+                                 warmup=tr.WARMUP)
 test_figure = functools.partial(line_figure, xlabel='Test seed', window=TEST_WINDOW, centered=True)
 
 # One graph per reward term: (column, name, file, y tick step). Ticks every 50 (user, 20 Nov 2026: at 100 some term
