@@ -6,6 +6,9 @@
 2-testing (x = test seed, the 150 main test seeds with a random load 0.1-1 each):
   01 reward (agents only), 02 reward split (bars, all 150 test seeds), 03 SBS energy efficiency (kbit/J),
   04 SBS power consumption (% of Always ACTIVE), 05 served SINR (dB, with the SINR class lines)
+Both parts also get 06-10 = one graph per weighted reward term (user, 20 Nov 2026): energy (E), throughput (R),
+packet loss (L), delay (D), switching (C), signed points per SBS per step (the five add up to the reward graph);
+agents only like the reward graph; y ticks every 100 except switching (about 0 to -15, automatic ticks).
 Units (user, 20 Nov 2026): power = total of the 5 SBSs (5 x the per-SBS mean the other scripts plot), EE in kbit/J
 (= 1000 x Mbit/J; EE = all bits delivered / all SBS energy, the same value either way). % of Always ACTIVE is the same
 for per-SBS and total power.
@@ -42,6 +45,21 @@ tr = load('tr_train', HERE / 'plot-v21-training.py')
 tt = load('tt', HERE / 'plot-v21-tests.py')
 N_SBS = 5  # per_episode keeps only episodes where all 5 SBSs finished
 
+# One graph per reward term: (column, name, file, y tick step). Switching is tiny, so it keeps automatic ticks.
+TERM_GRAPHS = [('r_energy', 'Energy (E)', '06_term_energy.png', 100),
+               ('r_throughput', 'Throughput (R)', '07_term_throughput.png', 100),
+               ('r_loss', 'Packet loss (L)', '08_term_packet_loss.png', 100),
+               ('r_delay', 'Delay (D)', '09_term_delay.png', 100),
+               ('r_switching', 'Switching (C)', '10_term_switching.png', None)]
+
+
+# ---- the five reward-term graphs of one part (training or testing) ----
+def term_graphs(fig_mod, agents, out, title_prefix, tag=''):
+    suffix = f' ({tag})' if tag else ''
+    return [fig_mod.figure(agents, key, f'{name} term (points per SBS per step)', f'{title_prefix}: {name}{suffix}',
+                           fname, out, ystep=step)
+            for key, name, fname, step in TERM_GRAPHS]
+
 
 # ---- report units: total power of the 5 SBSs and EE in kbit/J (user, 20 Nov 2026) ----
 def report_units(runs):
@@ -73,7 +91,8 @@ def training(final_dir, baseline_dir, out):
             tr.figure(runs, 'power_total_w', 'Total power consumption of the 5 SBSs (W)', 'SBS power consumption',
                       '04_power.png', out),
             tr.figure(runs, 'served_sinr_db', 'Served SINR (dB)', 'Served SINR', '05_sinr.png', out,
-                      classes=True, ylim=(-3, 30))]
+                      classes=True, ylim=(-3, 30)),
+            *term_graphs(tr, agents, out, 'Training reward term')]
 
 
 # ---- testing: 5 graphs on the main test set ----
@@ -99,7 +118,8 @@ def testing(ts, seeds, out):
             t.figure(runs, 'power_w', 'SBS power consumption (% of Always ACTIVE)',
                      f'SBS power consumption vs Always ACTIVE ({tag})', '04_power_pct.png', out, pct=True),
             t.figure(runs, 'served_sinr_db', 'Served SINR (dB)', f'Served SINR ({tag})', '05_sinr.png', out,
-                     classes=True, ylim=(-3, 30))]
+                     classes=True, ylim=(-3, 30)),
+            *term_graphs(t, agents, out, 'Test reward term', tag)]
 
 
 # ---- one PDF with all graphs, one per page, in the order above ----
