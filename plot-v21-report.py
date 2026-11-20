@@ -1,11 +1,14 @@
 """Report graph set (user, 20 Nov 2026): exactly these graphs, nothing else, from the latest v21 run.
 
 1-training (x = training episode, Always ACTIVE replay as the baseline line except on the reward):
-  01 reward (agents only), 02 reward split (bars, last 50 episodes = converged part), 03 SBS energy efficiency (Mbit/J),
-  04 SBS power consumption (W), 05 served SINR (dB, with the SINR class lines)
+  01 reward (agents only), 02 reward split (bars, last 50 episodes = converged part), 03 SBS energy efficiency (kbit/J),
+  04 total power consumption of the 5 SBSs (W), 05 served SINR (dB, with the SINR class lines)
 2-testing (x = test seed, the 150 main test seeds with a random load 0.1-1 each):
-  01 reward (agents only), 02 reward split (bars, all 150 test seeds), 03 SBS energy efficiency (Mbit/J),
+  01 reward (agents only), 02 reward split (bars, all 150 test seeds), 03 SBS energy efficiency (kbit/J),
   04 SBS power consumption (% of Always ACTIVE), 05 served SINR (dB, with the SINR class lines)
+Units (user, 20 Nov 2026): power = total of the 5 SBSs (5 x the per-SBS mean the other scripts plot), EE in kbit/J
+(= 1000 x Mbit/J; EE = all bits delivered / all SBS energy, the same value either way). % of Always ACTIVE is the same
+for per-SBS and total power.
 plus all_graphs.pdf = the 10 graphs in this order, one per page.
 
 Style as the earlier v21 graphs (plot-v21-training.py / plot-v21-tests.py): bold = mean of the 5 trained models,
@@ -37,6 +40,15 @@ def load(name, path):
 # trailing average), the test-graph module brings its own copy switched to test seeds.
 tr = load('tr_train', HERE / 'plot-v21-training.py')
 tt = load('tt', HERE / 'plot-v21-tests.py')
+N_SBS = 5  # per_episode keeps only episodes where all 5 SBSs finished
+
+
+# ---- report units: total power of the 5 SBSs and EE in kbit/J (user, 20 Nov 2026) ----
+def report_units(runs):
+    for df in runs.values():
+        df['power_total_w'] = df['power_w'] * N_SBS
+        df['ee_kbit_per_j'] = df['ee_mbit_per_j'] * 1000
+    return runs
 
 
 # ---- training: 5 graphs ----
@@ -49,14 +61,16 @@ def training(final_dir, baseline_dir, out):
         runs[(m, s)] = tr.per_episode(p)
     for p in sorted(d for d in baseline_dir.glob('always-active-seed*') if d.is_dir()):
         runs[('always-active', p.name.rsplit('-seed', 1)[1])] = tr.per_episode(p)
+    runs = report_units(runs)
     agents = {k: v for k, v in runs.items() if k[0] != 'always-active'}
     n = min(len(df) for df in agents.values())
 
     return [tr.figure(agents, 'reward', 'Reward (points per SBS per step)', 'Training reward', '01_reward.png', out),
             tr.reward_split(runs, out, {f'last 50 training episodes ({n - 50}-{n - 1}, converged)': (n - 50, n - 1)},
                             fname='02_reward_split.png'),
-            tr.figure(runs, 'ee_mbit_per_j', 'SBS EE (Mbit/J)', 'SBS energy efficiency', '03_ee.png', out),
-            tr.figure(runs, 'power_w', 'SBS power consumption (W)', 'SBS power consumption', '04_power.png', out),
+            tr.figure(runs, 'ee_kbit_per_j', 'SBS EE (kbit/J)', 'SBS energy efficiency', '03_ee.png', out),
+            tr.figure(runs, 'power_total_w', 'Total power consumption of the 5 SBSs (W)', 'SBS power consumption',
+                      '04_power.png', out),
             tr.figure(runs, 'served_sinr_db', 'Served SINR (dB)', 'Served SINR', '05_sinr.png', out,
                       classes=True, ylim=(-3, 30))]
 
@@ -69,13 +83,16 @@ def testing(ts, seeds, out):
     t.XLABEL, t.WARMUP = 'Test seed', 0
     t.smooth = functools.partial(tt.pem.smooth, window=11, centered=True)
     runs = tt.read_set(tt.plain(R / f'test-seeds-v21_{ts}' / 'evaluation'), seeds)
+    # Always ACTIVE is one table stored under every seed; report_units always recomputes from the original columns,
+    # so converting the same table more than once gives the same values.
+    runs = report_units(runs)
     agents = {k: v for k, v in runs.items() if k[0] != 'always-active'}
     n = min(len(df) for df in runs.values())
     tag = f'{n} test seeds, random load 0.1-1'
 
     return [t.figure(agents, 'reward', 'Reward (points per SBS per step)', f'Test reward ({tag})', '01_reward.png', out),
             t.reward_split(runs, out, {f'all {tag}': (0, n - 1)}, fname='02_reward_split.png'),
-            t.figure(runs, 'ee_mbit_per_j', 'SBS EE (Mbit/J)', f'SBS energy efficiency ({tag})', '03_ee.png', out),
+            t.figure(runs, 'ee_kbit_per_j', 'SBS EE (kbit/J)', f'SBS energy efficiency ({tag})', '03_ee.png', out),
             t.figure(runs, 'power_w', 'SBS power consumption (% of Always ACTIVE)',
                      f'SBS power consumption vs Always ACTIVE ({tag})', '04_power_pct.png', out, pct=True),
             t.figure(runs, 'served_sinr_db', 'Served SINR (dB)', f'Served SINR ({tag})', '05_sinr.png', out,
