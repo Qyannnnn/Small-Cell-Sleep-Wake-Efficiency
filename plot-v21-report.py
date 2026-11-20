@@ -1,0 +1,118 @@
+"""Report graph set (user, 20 Nov 2026): exactly these graphs, nothing else, from the latest v21 run.
+
+1-training (x = training episode, Always ACTIVE replay as the baseline line except on the reward):
+  01 reward (agents only), 02 reward split (bars, last 50 episodes = converged part), 03 SBS energy efficiency (Mbit/J),
+  04 SBS power consumption (W), 05 served SINR (dB, with the SINR class lines)
+2-testing (x = test seed, the 150 main test seeds with a random load 0.1-1 each):
+  01 reward (agents only), 02 reward split (bars, all 150 test seeds), 03 SBS energy efficiency (Mbit/J),
+  04 SBS power consumption (% of Always ACTIVE), 05 served SINR (dB, with the SINR class lines)
+plus all_graphs.pdf = the 10 graphs in this order, one per page.
+
+Style as the earlier v21 graphs (plot-v21-training.py / plot-v21-tests.py): bold = mean of the 5 trained models,
+band = lowest to highest model, moving average 25 episodes (training, trailing) / 11 test seeds (centred).
+
+Usage: python3 plot-v21-report.py --ts 20261119-1449 --out results/v21q2-report-graphs_<ts>"""
+import argparse
+import functools
+import importlib.util
+from pathlib import Path
+
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+from matplotlib.backends.backend_pdf import PdfPages
+
+HERE = Path(__file__).resolve().parent
+R = HERE / 'results'
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+# Two separate copies of the graph functions: one keeps the training settings (x = training episode, warm-up shading,
+# trailing average), the test-graph module brings its own copy switched to test seeds.
+tr = load('tr_train', HERE / 'plot-v21-training.py')
+tt = load('tt', HERE / 'plot-v21-tests.py')
+
+
+# ---- training: 5 graphs ----
+# runs = the 4 agents x 5 seeds + the Always ACTIVE replay of the same training episodes (same seed = same traffic).
+# The reward graph gets the agents only (user: "reward, no need baseline"); every other graph shows Always ACTIVE.
+def training(final_dir, baseline_dir, out):
+    runs = {}
+    for p in sorted(d for d in (final_dir / 'training').glob('*-seed*') if d.is_dir()):
+        m, s = p.name.rsplit('-seed', 1)
+        runs[(m, s)] = tr.per_episode(p)
+    for p in sorted(d for d in baseline_dir.glob('always-active-seed*') if d.is_dir()):
+        runs[('always-active', p.name.rsplit('-seed', 1)[1])] = tr.per_episode(p)
+    agents = {k: v for k, v in runs.items() if k[0] != 'always-active'}
+    n = min(len(df) for df in agents.values())
+
+    return [tr.figure(agents, 'reward', 'Reward (points per SBS per step)', 'Training reward', '01_reward.png', out),
+            tr.reward_split(runs, out, {f'last 50 training episodes ({n - 50}-{n - 1}, converged)': (n - 50, n - 1)},
+                            fname='02_reward_split.png'),
+            tr.figure(runs, 'ee_mbit_per_j', 'SBS EE (Mbit/J)', 'SBS energy efficiency', '03_ee.png', out),
+            tr.figure(runs, 'power_w', 'SBS power consumption (W)', 'SBS power consumption', '04_power.png', out),
+            tr.figure(runs, 'served_sinr_db', 'Served SINR (dB)', 'Served SINR', '05_sinr.png', out,
+                      classes=True, ylim=(-3, 30))]
+
+
+# ---- testing: 5 graphs on the main test set ----
+# 150 test seeds, one 128 ms episode each, random load 0.1-1 per seed; Always ACTIVE ran the same seeds.
+# Power is shown as % of Always ACTIVE on the same seeds (user), so its baseline is the dashed 100% line.
+def testing(ts, seeds, out):
+    t = tt.tr
+    t.XLABEL, t.WARMUP = 'Test seed', 0
+    t.smooth = functools.partial(tt.pem.smooth, window=11, centered=True)
+    runs = tt.read_set(tt.plain(R / f'test-seeds-v21_{ts}' / 'evaluation'), seeds)
+    agents = {k: v for k, v in runs.items() if k[0] != 'always-active'}
+    n = min(len(df) for df in runs.values())
+    tag = f'{n} test seeds, random load 0.1-1'
+
+    return [t.figure(agents, 'reward', 'Reward (points per SBS per step)', f'Test reward ({tag})', '01_reward.png', out),
+            t.reward_split(runs, out, {f'all {tag}': (0, n - 1)}, fname='02_reward_split.png'),
+            t.figure(runs, 'ee_mbit_per_j', 'SBS EE (Mbit/J)', f'SBS energy efficiency ({tag})', '03_ee.png', out),
+            t.figure(runs, 'power_w', 'SBS power consumption (% of Always ACTIVE)',
+                     f'SBS power consumption vs Always ACTIVE ({tag})', '04_power_pct.png', out, pct=True),
+            t.figure(runs, 'served_sinr_db', 'Served SINR (dB)', f'Served SINR ({tag})', '05_sinr.png', out,
+                     classes=True, ylim=(-3, 30))]
+
+
+# ---- one PDF with all graphs, one per page, in the order above ----
+def pdf(pages, path):
+    with PdfPages(path) as doc:
+        for png in pages:
+            img = plt.imread(png)
+            h, w = img.shape[:2]
+            fig = plt.figure(figsize=(11, 11 * h / w))
+            fig.add_axes([0, 0, 1, 1]).imshow(img)
+            fig.axes[0].axis('off')
+            doc.savefig(fig)
+            plt.close(fig)
+
+
+if __name__ == '__main__':
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--ts', required=True, help='Time stamp of the v21 run folders (latest: 20261119-1449)')
+    ap.add_argument('--seeds', nargs='+', default=['13', '10013', '20013', '30013', '40013'])
+    ap.add_argument('--out', type=Path, required=True)
+    args = ap.parse_args()
+
+    # ---- folders: the Always ACTIVE training replay must be complete ----
+    final_dir = R / f'final-v21-sinr-reward_{args.ts}'
+    baseline_dir = R / f'training-baseline-v21_{args.ts}'
+    if not (baseline_dir / 'check.txt').exists():
+        raise SystemExit(f'{baseline_dir} has no check.txt: the Always ACTIVE replay is not complete')
+    G1, G2 = args.out / '1-training', args.out / '2-testing'
+    G1.mkdir(parents=True, exist_ok=True)
+    G2.mkdir(parents=True, exist_ok=True)
+
+    # ---- graphs, then the PDF ----
+    made = [G1 / f for f in training(final_dir, baseline_dir, G1)] + [G2 / f for f in testing(args.ts, args.seeds, G2)]
+    pdf(made, args.out / 'all_graphs.pdf')
+    print('\n'.join(str(p.relative_to(args.out)) for p in made))
+    print('all_graphs.pdf')
