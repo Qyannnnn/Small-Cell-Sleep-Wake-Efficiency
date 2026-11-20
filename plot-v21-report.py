@@ -14,12 +14,12 @@ Units (user, 20 Nov 2026): power = total of the 5 SBSs (5 x the per-SBS mean the
 for per-SBS and total power.
 plus all_graphs.pdf = the 10 graphs in this order, one per page.
 
-Style as the earlier v21 graphs (plot-v21-training.py / plot-v21-tests.py): bold = mean of the 5 trained models,
-band = lowest to highest model, moving average 25 episodes (training, trailing) / 11 test seeds (centred).
+Style (user, 20 Nov 2026: "real values, remove all smoothing and the shade, only lines"): each line = the plain mean
+of the 5 trained models per training episode / test seed, NO moving average, NO model band, NO warm-up shading.
+Power % of Always ACTIVE = per episode / seed, agent power / Always ACTIVE power on the same episode, mean of 5 models.
 
 Usage: python3 plot-v21-report.py --ts 20261119-1449 --out results/v21q2-report-graphs_<ts>"""
 import argparse
-import functools
 import importlib.util
 from pathlib import Path
 
@@ -44,6 +44,16 @@ def load(name, path):
 tr = load('tr_train', HERE / 'plot-v21-training.py')
 tt = load('tt', HERE / 'plot-v21-tests.py')
 N_SBS = 5  # per_episode keeps only episodes where all 5 SBSs finished
+
+
+# ---- real values only: no smoothing, no shading (both module copies) ----
+def no_smoothing(y):
+    return y
+
+
+for _mod in (tr, tt.tr):
+    _mod.smooth = no_smoothing
+    _mod.SHADE = False
 
 # One graph per reward term: (column, name, file, y tick step). Ticks every 50 (user, 20 Nov 2026: at 100 some term
 # graphs had only 2-3 ticks); switching is tiny (0 to about -25), so it keeps automatic ticks.
@@ -102,7 +112,6 @@ def training(final_dir, baseline_dir, out):
 def testing(ts, seeds, out):
     t = tt.tr
     t.XLABEL, t.WARMUP = 'Test seed', 0
-    t.smooth = functools.partial(tt.pem.smooth, window=11, centered=True)
     runs = tt.read_set(tt.plain(R / f'test-seeds-v21_{ts}' / 'evaluation'), seeds)
     # Always ACTIVE is one table stored under every seed; report_units always recomputes from the original columns,
     # so converting the same table more than once gives the same values.
