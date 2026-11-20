@@ -65,10 +65,11 @@ def training(final_dir, baseline_dir, out):
     agents = {k: v for k, v in runs.items() if k[0] != 'always-active'}
     n = min(len(df) for df in agents.values())
 
-    return [tr.figure(agents, 'reward', 'Reward (points per SBS per step)', 'Training reward', '01_reward.png', out),
+    # Reward and EE: y ticks every 100 (user, 20 Nov 2026); the other graphs keep their own ticks.
+    return [tr.figure(agents, 'reward', 'Reward (points per SBS per step)', 'Training reward', '01_reward.png', out, ystep=100),
             tr.reward_split(runs, out, {f'last 50 training episodes ({n - 50}-{n - 1}, converged)': (n - 50, n - 1)},
                             fname='02_reward_split.png'),
-            tr.figure(runs, 'ee_kbit_per_j', 'SBS EE (kbit/J)', 'SBS energy efficiency', '03_ee.png', out),
+            tr.figure(runs, 'ee_kbit_per_j', 'SBS EE (kbit/J)', 'SBS energy efficiency', '03_ee.png', out, ystep=100),
             tr.figure(runs, 'power_total_w', 'Total power consumption of the 5 SBSs (W)', 'SBS power consumption',
                       '04_power.png', out),
             tr.figure(runs, 'served_sinr_db', 'Served SINR (dB)', 'Served SINR', '05_sinr.png', out,
@@ -90,9 +91,11 @@ def testing(ts, seeds, out):
     n = min(len(df) for df in runs.values())
     tag = f'{n} test seeds, random load 0.1-1'
 
-    return [t.figure(agents, 'reward', 'Reward (points per SBS per step)', f'Test reward ({tag})', '01_reward.png', out),
+    return [t.figure(agents, 'reward', 'Reward (points per SBS per step)', f'Test reward ({tag})', '01_reward.png', out,
+                     ystep=100),
             t.reward_split(runs, out, {f'all {tag}': (0, n - 1)}, fname='02_reward_split.png'),
-            t.figure(runs, 'ee_kbit_per_j', 'SBS EE (kbit/J)', f'SBS energy efficiency ({tag})', '03_ee.png', out),
+            t.figure(runs, 'ee_kbit_per_j', 'SBS EE (kbit/J)', f'SBS energy efficiency ({tag})', '03_ee.png', out,
+                     ystep=100),
             t.figure(runs, 'power_w', 'SBS power consumption (% of Always ACTIVE)',
                      f'SBS power consumption vs Always ACTIVE ({tag})', '04_power_pct.png', out, pct=True),
             t.figure(runs, 'served_sinr_db', 'Served SINR (dB)', f'Served SINR ({tag})', '05_sinr.png', out,

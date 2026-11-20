@@ -21,6 +21,7 @@ import pandas as pd
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
+import matplotlib.ticker
 
 HERE = Path(__file__).resolve().parent
 PACKET_BITS = 1200 * 8
@@ -94,7 +95,7 @@ def series(runs, method, key, pct=False):
 
 # ---- one training graph ----
 # Bold line = moving average of the seed mean; band = lowest to highest moving-averaged seed; dashed = Always ACTIVE.
-def figure(runs, key, ylabel, title, fname, out, pct=False, hlines=(), classes=False, ylim=None):
+def figure(runs, key, ylabel, title, fname, out, pct=False, hlines=(), classes=False, ylim=None, ystep=None):
     fig, ax = plt.subplots(figsize=(10, 5.2))
     for m in LABEL:
         if pct and m == 'always-active':
@@ -123,6 +124,9 @@ def figure(runs, key, ylabel, title, fname, out, pct=False, hlines=(), classes=F
         ax.axvspan(0, WARMUP, color='#bbbbbb', alpha=.35, lw=0, label='Warm-up')
     if ylim:
         ax.set_ylim(*ylim)
+    # Optional fixed y tick step (user, 20 Nov 2026: reward and EE ticks every 100); None = matplotlib's own ticks.
+    if ystep:
+        ax.yaxis.set_major_locator(matplotlib.ticker.MultipleLocator(ystep))
     ax.set_xlabel(XLABEL)
     ax.set_ylabel(ylabel)
     ax.set_title(title, fontsize=11)
