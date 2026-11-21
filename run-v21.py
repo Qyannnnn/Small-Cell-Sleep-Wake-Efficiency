@@ -54,6 +54,13 @@ ap.add_argument('--q-n-step', default='16', help='Q-learning n-step (v21: 16; v2
 ap.add_argument('--select-loads', nargs='+', default=['0.3', '0.7', '1.0'], help='Validation loads of the checkpoint choice')
 ap.add_argument('--select-episodes', default='2', help='Validation episodes per load')
 ap.add_argument('--drop-limit', default='5', help='Feasible = validation drop <= this %% at every load')
+# v21q4 (21 Nov 2026, user: Q-learning must converge within the same 600 episodes). Only Q-learning is trained again
+# (outside this chain, train-ddqn-mbs-experiment.py --q-alpha-power); every other agent, always ACTIVE and the training
+# replay are linked from the earlier final run, so their models and test results stay exactly as they were.
+ap.add_argument('--reuse-final', type=Path, help='Earlier final run whose results are linked for the methods not in --rerun')
+ap.add_argument('--rerun', nargs='+', default=None, help='Methods chosen and tested again here (default: all)')
+ap.add_argument('--name', default='v21', help='Folder names: pipeline-<name>, test-seeds-<name>, training-baseline-<name>')
+ap.add_argument('--final-name', default='final-v21-sinr-reward', help='Folder name of the final run (before _<ts>)')
 args = ap.parse_args()
 
 ENV = 'v21'
@@ -68,14 +75,15 @@ EXP19 = json.loads((V19 / 'experiment.json').read_text())
 METHODS = ['fed-ddqn', 'fed-ppo', 'fed-qlearning', 'ind-ddqn']
 LOADS = EXP19['test_loads']
 
-PIPE = R / f'pipeline-v21_{args.ts}'
-FINAL = R / f'final-v21-sinr-reward_{args.ts}'
-REPLAY = R / f'training-baseline-v21_{args.ts}'
+PIPE = R / f'pipeline-{args.name}_{args.ts}'
+FINAL = R / f'{args.final_name}_{args.ts}'
+REPLAY = R / f'training-baseline-{args.name}_{args.ts}'
 SETS = {  # name -> (v21 folder, low, high, v19 folder with the same test seeds)
-    'random': (R / f'test-seeds-v21_{args.ts}', '0.1', '1.0', OLD / f'test-seeds-v19_{V19_TS}'),
-    'load0.3': (R / f'test-seeds-v21-load0.3_{args.ts}', '0.3', '0.3', OLD / f'test-seeds-v19-load0.3_{V19_TS}'),
-    'load0.5': (R / f'test-seeds-v21-load0.5_{args.ts}', '0.5', '0.5', OLD / f'test-seeds-v19-load0.5_{V19_TS}'),
-    'load1.0': (R / f'test-seeds-v21-load1.0_{args.ts}', '1.0', '1.0', OLD / f'test-seeds-v19-load1.0_{V19_TS}')}
+    'random': (R / f'test-seeds-{args.name}_{args.ts}', '0.1', '1.0', OLD / f'test-seeds-v19_{V19_TS}'),
+    'load0.3': (R / f'test-seeds-{args.name}-load0.3_{args.ts}', '0.3', '0.3', OLD / f'test-seeds-v19-load0.3_{V19_TS}'),
+    'load0.5': (R / f'test-seeds-{args.name}-load0.5_{args.ts}', '0.5', '0.5', OLD / f'test-seeds-v19-load0.5_{V19_TS}'),
+    'load1.0': (R / f'test-seeds-{args.name}-load1.0_{args.ts}', '1.0', '1.0', OLD / f'test-seeds-v19-load1.0_{V19_TS}')}
+RERUN = args.rerun or METHODS
 
 # Given to the training and to run-final-experiment.py. The grid's best.json already carries n-step 16, PPO blocks of
 # 500 and the same start model; the overrides below only make sure of it.
@@ -223,6 +231,39 @@ def final_train():
 
 
 prepare_sets()
+
+
+# ---- v21q4: link the earlier run's results for the methods not run again ----
+# Training, chosen model and every test of those methods (and of always ACTIVE) point at the earlier final run, so the
+# phases below find them finished and only --rerun methods are chosen and tested. The training replay depends only on
+# the seed (every method with one seed has the same episode loads), so it is linked as a whole.
+def reuse_earlier(old_final):
+    old_ts = old_final.name.rsplit('_', 1)[1]
+    old_pipe = json.loads((R / f'pipeline-v21_{old_ts}' / 'chain.json').read_text())
+    keep = [m for m in METHODS if m not in RERUN]
+    for m in keep:
+        for s in args.seeds:
+            link(old_final / 'training' / f'{m}-seed{s}', FINAL / 'training' / f'{m}-seed{s}')
+            link((old_final / 'selected' / f'{m}-seed{s}').resolve(), model_dir(m, s))
+    for tag in ['always-active'] + [f'{m}-seed{s}' for m in keep for s in args.seeds]:
+        for p in (old_final / 'evaluation').glob(f'{tag}-l*'):
+            link(p, FINAL / 'evaluation' / p.name)
+        for name, (d, *_) in SETS.items():
+            old_set = Path(old_pipe['sets'][name])
+            for p in (old_set / 'evaluation' / tag, old_set / 'evaluation' / f'{tag}.stdout'):
+                if p.exists():
+                    link(p, d / 'evaluation' / p.name)
+    link(Path(old_pipe['replay']), REPLAY)
+    shutil.copy2(old_final / 'checkpoint_selection.txt', FINAL / f'checkpoint_selection_{old_final.name}.txt')
+    say(f'reused from {old_final.name}: {", ".join(keep)}, always ACTIVE, training replay; run again: {", ".join(RERUN)}')
+
+
+if args.reuse_final:
+    reuse_earlier(args.reuse_final.resolve())
+    # The rerun methods were trained outside this chain (their own settings), so the chain never trains them itself.
+    if not all(finished(FINAL / 'training' / f'{m}-seed{s}') for m in METHODS for s in args.seeds):
+        stop('--reuse-final: training of a rerun method is unfinished; it is trained outside this chain')
+
 if not all(finished(FINAL / 'training' / f'{m}-seed{s}') for m in METHODS for s in args.seeds):
     say(f'phase 1: training {len(METHODS)} methods x {len(args.seeds)} seeds; always ACTIVE tests alongside')
     trainer = threading.Thread(target=final_train)
@@ -240,9 +281,16 @@ def select_all(parallel):
     common = ['--final-dir', FINAL, '--env', ENV, '--parallel', parallel, '--min-episode', args.min_episode,
               '--loads', *args.select_loads, '--drop-limit', args.drop_limit,
               '--episodes', '1' if args.smoke else args.select_episodes]
-    sh([PY, 'select-checkpoint.py', *common, '--skip', 'fed-ppo'], PIPE / 'selection.stdout')
-    sh([PY, 'select-checkpoint.py', *common, '--sample-actions', '--only', 'fed-ppo', '--out', FINAL / 'ppo-sampled'],
-       PIPE / 'selection-ppo-sampled.stdout')
+    # v21q4: with --rerun, only those methods are validated (select-checkpoint.py --only takes one name prefix).
+    greedy = [m for m in RERUN if m != 'fed-ppo']
+    if greedy == METHODS[:1] + METHODS[2:]:
+        sh([PY, 'select-checkpoint.py', *common, '--skip', 'fed-ppo'], PIPE / 'selection.stdout')
+    else:
+        for m in greedy:
+            sh([PY, 'select-checkpoint.py', *common, '--only', m], PIPE / 'selection.stdout')
+    if 'fed-ppo' in RERUN:
+        sh([PY, 'select-checkpoint.py', *common, '--sample-actions', '--only', 'fed-ppo', '--out', FINAL / 'ppo-sampled'],
+           PIPE / 'selection-ppo-sampled.stdout')
     for s in args.seeds:
         src = FINAL / 'ppo-sampled' / 'selected' / f'fed-ppo-seed{s}'
         if finished(src):
