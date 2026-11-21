@@ -59,7 +59,9 @@ args = ap.parse_args()
 ENV = 'v21'
 COMMON = envs.ENVS[ENV]['args']
 GRID = args.grid.resolve()
-V19 = R / 'final-v19-fixed42_20261104-1215'
+# The v19 folders (test seeds, loads, Milan days) were moved into previous-results on 20 Nov; read them from there.
+OLD = R / 'previous-results_20261120-1732'
+V19 = OLD / 'final-v19-fixed42_20261104-1215'
 V19_TS = '20261104-1215'
 TRACE = HERE / 'traces' / 'milan-week.csv'
 EXP19 = json.loads((V19 / 'experiment.json').read_text())
@@ -70,10 +72,10 @@ PIPE = R / f'pipeline-v21_{args.ts}'
 FINAL = R / f'final-v21-sinr-reward_{args.ts}'
 REPLAY = R / f'training-baseline-v21_{args.ts}'
 SETS = {  # name -> (v21 folder, low, high, v19 folder with the same test seeds)
-    'random': (R / f'test-seeds-v21_{args.ts}', '0.1', '1.0', R / f'test-seeds-v19_{V19_TS}'),
-    'load0.3': (R / f'test-seeds-v21-load0.3_{args.ts}', '0.3', '0.3', R / f'test-seeds-v19-load0.3_{V19_TS}'),
-    'load0.5': (R / f'test-seeds-v21-load0.5_{args.ts}', '0.5', '0.5', R / f'test-seeds-v19-load0.5_{V19_TS}'),
-    'load1.0': (R / f'test-seeds-v21-load1.0_{args.ts}', '1.0', '1.0', R / f'test-seeds-v19-load1.0_{V19_TS}')}
+    'random': (R / f'test-seeds-v21_{args.ts}', '0.1', '1.0', OLD / f'test-seeds-v19_{V19_TS}'),
+    'load0.3': (R / f'test-seeds-v21-load0.3_{args.ts}', '0.3', '0.3', OLD / f'test-seeds-v19-load0.3_{V19_TS}'),
+    'load0.5': (R / f'test-seeds-v21-load0.5_{args.ts}', '0.5', '0.5', OLD / f'test-seeds-v19-load0.5_{V19_TS}'),
+    'load1.0': (R / f'test-seeds-v21-load1.0_{args.ts}', '1.0', '1.0', OLD / f'test-seeds-v19-load1.0_{V19_TS}')}
 
 # Given to the training and to run-final-experiment.py. The grid's best.json already carries n-step 16, PPO blocks of
 # 500 and the same start model; the overrides below only make sure of it.
