@@ -232,6 +232,9 @@ if __name__ == '__main__':
     ap.add_argument('--out', type=Path, required=True)
     ap.add_argument('--no-milan', action='store_true',
                     help='Leave out the Milan week (e.g. while its tests are still running); the 150-seed sets only')
+    # v21q4 (21 Nov 2026): the Q-learning rerun has its own folder names (run-v21.py --name / --final-name).
+    ap.add_argument('--name', default='v21', help='Test set folders test-seeds-<name>[-load<L>]_<ts>')
+    ap.add_argument('--final-name', default='final-v21-sinr-reward', help='Final run folder <final-name>_<ts> (Milan tests)')
     args = ap.parse_args()
     (args.out / 'csv').mkdir(parents=True, exist_ok=True)
 
@@ -240,11 +243,11 @@ if __name__ == '__main__':
     # a new load every episode). Fixed loads 0.3 / 0.5 / 1.0 show the effect of load; the Milan week = real traffic.
     SEED_X, MILAN_X = 'Test seed', 'Milan episode (10-minute slot, 4-10 Nov 2013)'
     SETS = {
-        '1-test-seeds-random': (plain(R / f'test-seeds-v21_{args.ts}' / 'evaluation'), 11, 'random load 0.1-1', SEED_X),
-        '2-load0.3': (plain(R / f'test-seeds-v21-load0.3_{args.ts}' / 'evaluation'), 11, 'load 0.3', SEED_X),
-        '3-load0.5': (plain(R / f'test-seeds-v21-load0.5_{args.ts}' / 'evaluation'), 11, 'load 0.5', SEED_X),
-        '4-load1.0': (plain(R / f'test-seeds-v21-load1.0_{args.ts}' / 'evaluation'), 11, 'load 1.0', SEED_X),
-        '5-milan': (milan(R / f'final-v21-sinr-reward_{args.ts}' / 'evaluation'), 7, 'Milan week', MILAN_X)}
+        '1-test-seeds-random': (plain(R / f'test-seeds-{args.name}_{args.ts}' / 'evaluation'), 11, 'random load 0.1-1', SEED_X),
+        '2-load0.3': (plain(R / f'test-seeds-{args.name}-load0.3_{args.ts}' / 'evaluation'), 11, 'load 0.3', SEED_X),
+        '3-load0.5': (plain(R / f'test-seeds-{args.name}-load0.5_{args.ts}' / 'evaluation'), 11, 'load 0.5', SEED_X),
+        '4-load1.0': (plain(R / f'test-seeds-{args.name}-load1.0_{args.ts}' / 'evaluation'), 11, 'load 1.0', SEED_X),
+        '5-milan': (milan(R / f'{args.final_name}_{args.ts}' / 'evaluation'), 7, 'Milan week', MILAN_X)}
 
     # ---- optional: skip the Milan week (its tests finish last) ----
     if args.no_milan:
