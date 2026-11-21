@@ -286,8 +286,15 @@ class QTable(nn.Module):
 
 class QLearningAgent:
     def __init__(self, learning_rate=0.1, gamma=0.99, explore_active_prob=0.0, epsilon_start=1.0, n_step=1, watkins=False,
-                 q_init=0.0, table='full'):
+                 q_init=0.0, table='full', alpha_power=0.0):
         self.alpha, self.gamma = learning_rate, gamma
+
+        # Step size per table entry (v21q4, 21 Nov 2026). With a fixed alpha 0.05 the 5,400-entry table, each entry
+        # visited only ~10 times in 600 episodes, was still climbing at episode 600 (not converged). With
+        # alpha_power w > 0 the step of entry (s,a) is max(alpha, 1 / n(s,a)^w), n = its visit count: large for
+        # the first visits, shrinking to alpha. The textbook convergence condition for Q-learning (Watkins & Dayan
+        # 1992; polynomial rate, Even-Dar & Mansour 2003). 0 = the old fixed alpha.
+        self.alpha_power = float(alpha_power)
         self.explore_active_prob = explore_active_prob
         self.epsilon = epsilon_start
 
@@ -391,8 +398,10 @@ class QLearningAgent:
             nxt[torch.as_tensor(next_mask < 0.5)] = -math.inf
             target = ret + (0.0 if done else disc * float(nxt.max()))
             td = target - float(q[s, action])
-            q[s, action] += self.alpha * td
             visits[s, action] += 1
+            power = getattr(self, 'alpha_power', 0.0)  # agents saved before v21q4 have none: fixed alpha
+            step = max(self.alpha, float(visits[s, action]) ** -power) if power > 0 else self.alpha
+            q[s, action] += step * td
             self.training_steps += 1
             errors.append(td * td)
         self.replay_buffer.buffer.clear()
@@ -478,5 +487,20 @@ if __name__ == '__main__':
     assert abs(float(qs.online_network.q[discretise(t0, 'small'), 3]) - (1 + .5 * 6)) < 1e-9
     qs2 = QLearningAgent(table='small'); QLearningAgent.federated_average([qs, qs2])
     assert torch.equal(qs.online_network.q, qs2.online_network.q)
+
+    # v21q4 visit-count step: first visit step 1 (value = target), second 2^-0.5, then never below alpha. Terminal
+    # reward 10 each time, start 40: 40 -> 10 (step 1) -> stays 10. Old agents (no alpha_power) keep the fixed alpha.
+    qa = QLearningAgent(learning_rate=0.05, gamma=0.5, n_step=1, q_init=40.0, alpha_power=0.5)
+    qa.store_transition(s0, 1, 10.0, s1, True, full, full); qa.train_step()
+    assert abs(float(qa.online_network.q[discretise(s0), 1]) - 10.0) < 1e-9
+    qa.store_transition(s0, 1, 4.0, s1, True, full, full); qa.train_step()
+    assert abs(float(qa.online_network.q[discretise(s0), 1]) - (10 + 2 ** -0.5 * (4 - 10))) < 1e-9
+    qa.online_network.visits[discretise(s0), 1] = 1e6
+    before = float(qa.online_network.q[discretise(s0), 1])
+    qa.store_transition(s0, 1, before + 1, s1, True, full, full); qa.train_step()
+    assert abs(float(qa.online_network.q[discretise(s0), 1]) - (before + 0.05)) < 1e-9  # floor = alpha
+    old = QLearningAgent(learning_rate=0.05, gamma=0.5, q_init=40.0); del old.alpha_power
+    old.store_transition(s0, 1, 10.0, s1, True, full, full); old.train_step()
+    assert abs(float(old.online_network.q[discretise(s0), 1]) - (40 + 0.05 * (10 - 40))) < 1e-9
     print(f'rl-agents self-test PASS (Q-table full {NUM_STATES} / small {num_states("small")} states x {ACTION_DIM} actions; '
           f'n-step Q-learning checked)')
