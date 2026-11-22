@@ -14,6 +14,8 @@ Units (user, 20 Nov 2026): power = total of the 5 SBSs (5 x the per-SBS mean the
 for per-SBS and total power.
 plus all_graphs.pdf = the 10 graphs in this order, one per page.
 
+3-milan (user, 22 Nov 2026): the Milan week (real traffic, 1008 episodes), 01 reward, 02 reward split, 03 EE,
+  04 power (% of Always ACTIVE), 05 served SINR; bold line = 7-slot centred moving average.
 Main test set = 150 seeds with a RANDOM load 0.1-1 (user, 21 Nov 2026; was fixed load 0.5 on 20 Nov);
 2-testing/11 = power on the fixed-load 0.5 set (extra).
 
@@ -219,6 +221,31 @@ def testing(ts, seeds, out, name='v21'):
                         pct=True)]
 
 
+# ---- Milan week: real traffic, 7 days x 144 ten-minute slots = 1008 test episodes (user, 22 Nov 2026) ----
+# Same five graphs as the main test (reward, reward split, EE, power % of Always ACTIVE, served SINR). x = Milan
+# episode in time order (day x 144 + slot); bold line = 7-slot centred moving average, as plot-v21-tests.py's Milan graphs.
+MILAN_WINDOW = 7
+milan_figure = functools.partial(line_figure, xlabel='Milan episode (10-minute slot, 4-10 Nov 2013)',
+                                 window=MILAN_WINDOW, centered=True)
+
+
+def milan_part(final_dir, seeds, out):
+    tt.tr.XLABEL, tt.tr.WARMUP = 'Milan episode', 0
+    runs = report_units(tt.read_set(tt.milan(final_dir / 'evaluation'), seeds))
+    agents = {k: v for k, v in runs.items() if k[0] != 'always-active'}
+    n = min(len(df) for df in runs.values())
+    tag = f'Milan week, {n} episodes'
+
+    return [milan_figure(agents, 'reward', 'Reward (points per SBS per step)', f'Test reward ({tag})', '01_reward.png',
+                         out, ystep=100),
+            tt.tr.reward_split(runs, out, {f'all {tag}': (0, n - 1)}, fname='02_reward_split.png'),
+            milan_figure(runs, 'ee_kbit_per_j', 'SBS EE (kbit/J)', f'SBS energy efficiency ({tag})', '03_ee.png', out),
+            milan_figure(runs, 'power_w', 'SBS power consumption (% of Always ACTIVE)',
+                         f'SBS power consumption vs Always ACTIVE ({tag})', '04_power_pct.png', out, pct=True),
+            milan_figure(runs, 'served_sinr_db', 'Served SINR (dB)', f'Served SINR ({tag})', '05_sinr.png', out,
+                         classes=True, ylim=(-3, 30))]
+
+
 # ---- one PDF with all graphs, one per page, in the order above ----
 def pdf(pages, path):
     with PdfPages(path) as doc:
@@ -247,12 +274,14 @@ if __name__ == '__main__':
     baseline_dir = R / f'training-baseline-{args.name}_{args.ts}'
     if not (baseline_dir / 'check.txt').exists():
         raise SystemExit(f'{baseline_dir} has no check.txt: the Always ACTIVE replay is not complete')
-    G1, G2 = args.out / '1-training', args.out / '2-testing'
-    G1.mkdir(parents=True, exist_ok=True)
-    G2.mkdir(parents=True, exist_ok=True)
+    G1, G2, G3 = args.out / '1-training', args.out / '2-testing', args.out / '3-milan'
+    for g in (G1, G2, G3):
+        g.mkdir(parents=True, exist_ok=True)
 
     # ---- graphs, then the PDF ----
-    made = [G1 / f for f in training(final_dir, baseline_dir, G1)] + [G2 / f for f in testing(args.ts, args.seeds, G2, args.name)]
+    made = ([G1 / f for f in training(final_dir, baseline_dir, G1)]
+            + [G2 / f for f in testing(args.ts, args.seeds, G2, args.name)]
+            + [G3 / f for f in milan_part(final_dir, args.seeds, G3)])
     pdf(made, args.out / 'all_graphs.pdf')
     print('\n'.join(str(p.relative_to(args.out)) for p in made))
     print('all_graphs.pdf')
