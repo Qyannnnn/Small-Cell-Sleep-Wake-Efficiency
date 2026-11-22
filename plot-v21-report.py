@@ -16,6 +16,8 @@ plus all_graphs.pdf = the 10 graphs in this order, one per page.
 
 3-milan (user, 22 Nov 2026): the Milan week (real traffic, 1008 episodes), 01 reward, 02 reward split, 03 EE,
   04 power (% of Always ACTIVE), 05 served SINR; bold line = 7-slot centred moving average.
+Always ACTIVE in the test parts (user, 22 Nov 2026): the test / Milan reward graphs now show it too, and both get a
+packet drop graph (with the 5% QoS line) and a reward gain over Always ACTIVE graph (2-testing 12-13, 3-milan 06-07).
 Main test set = 150 seeds with a RANDOM load 0.1-1 (user, 21 Nov 2026; was fixed load 0.5 on 20 Nov);
 2-testing/11 = power on the fixed-load 0.5 set (extra).
 
@@ -71,8 +73,11 @@ TRAIN_WINDOW, TEST_WINDOW = 25, 11
 WARMUP_METHODS = ('fed-ddqn', 'ind-ddqn', 'fed-qlearning')
 
 
+# gain (user, 22 Nov 2026): y = agent minus Always ACTIVE on the same x, against a dashed 0 line. Every curve follows
+# the traffic (more traffic = more throughput points), so the gain shows only what the agent adds over never sleeping.
+# qos: dotted red line at this value (packet drop graphs: the 5% QoS limit).
 def line_figure(runs, key, ylabel, title, fname, out, xlabel, window, centered, warmup=0,
-                pct=False, classes=False, ylim=None, ystep=None):
+                pct=False, gain=False, qos=None, classes=False, ylim=None, ystep=None):
     def column(method, col, n):
         return [df[col].reindex(np.arange(n)).to_numpy(float) for (m, _), df in sorted(runs.items()) if m == method]
 
@@ -94,11 +99,13 @@ def line_figure(runs, key, ylabel, title, fname, out, xlabel, window, centered, 
 
     # ---- one faint + one bold line per method ----
     for m in tr.LABEL:
-        if not any(mm == m for mm, _ in runs) or (pct and m == 'always-active'):
+        if not any(mm == m for mm, _ in runs) or ((pct or gain) and m == 'always-active'):
             continue
         y = mean_of(m, n)
         if pct:
             y = 100 * y / aa
+        if gain:
+            y = y - aa
         is_aa = m == 'always-active'
         ax.plot(x, y, lw=0.8, alpha=0.3, color=tr.COLOR[m], zorder=2)
         ax.plot(x, bold(m, y), lw=2, ls='--' if is_aa else '-', color=tr.COLOR[m],
@@ -107,6 +114,10 @@ def line_figure(runs, key, ylabel, title, fname, out, xlabel, window, centered, 
     # ---- reference lines: 100% of Always ACTIVE, SINR classes ----
     if pct:
         ax.axhline(100, color=tr.COLOR['always-active'], ls='--', lw=2, label='Always ACTIVE')
+    if gain:
+        ax.axhline(0, color=tr.COLOR['always-active'], ls='--', lw=2, label='Always ACTIVE (0 = no gain)')
+    if qos is not None:
+        ax.axhline(qos, color='red', ls=':', lw=1.5, label=f'QoS limit {qos:g}%')
     if classes:  # SINR classes (supervisor): Excellent >= 20, Good 13-20, Fair 0-13, Poor < 0 dB
         for yv, lab in tr.SINR_CLASSES:
             ax.axhline(yv, color='red', ls=':', lw=1.2)
@@ -206,7 +217,8 @@ def testing(ts, seeds, out, name='v21'):
     fix = read_test_set(f'test-seeds-{name}-load0.5_{ts}', seeds)
     fix_tag = f'{min(len(df) for df in fix.values())} test seeds, load 0.5'
 
-    return [test_figure(agents, 'reward', 'Reward (points per SBS per step)', f'Test reward ({tag})', '01_reward.png',
+    # Reward with Always ACTIVE (user, 22 Nov 2026: in testing the question is "better than never sleeping?").
+    return [test_figure(runs, 'reward', 'Reward (points per SBS per step)', f'Test reward ({tag})', '01_reward.png',
                         out, ystep=100),
             tt.tr.reward_split(runs, out, {f'all {tag}': (0, n - 1)}, fname='02_reward_split.png'),
             test_figure(runs, 'ee_kbit_per_j', 'SBS EE (kbit/J)', f'SBS energy efficiency ({tag})', '03_ee.png', out,
@@ -218,7 +230,19 @@ def testing(ts, seeds, out, name='v21'):
             *term_graphs(test_figure, agents, out, 'Test reward term', tag),
             test_figure(fix, 'power_w', 'SBS power consumption (% of Always ACTIVE)',
                         f'SBS power consumption vs Always ACTIVE ({fix_tag})', '11_power_pct_load0.5.png', out,
-                        pct=True)]
+                        pct=True),
+            *baseline_graphs(test_figure, runs, out, tag, '12')]
+
+
+# ---- packet drop and reward gain over Always ACTIVE (user, 22 Nov 2026) ----
+# Drop with Always ACTIVE and the 5% QoS line = the cost of the power saving. Gain = agent reward minus Always ACTIVE
+# reward on the same episode (dashed 0 line), without the traffic shape every reward curve shares.
+def baseline_graphs(plot, runs, out, tag, first):
+    nr = int(first)
+    return [plot(runs, 'drop_pct', 'Packet drop (%)', f'Packet drop ({tag})', f'{nr:02d}_packet_drop.png', out,
+                 qos=5),
+            plot(runs, 'reward', 'Reward gain over Always ACTIVE (points per SBS per step)',
+                 f'Reward gain over Always ACTIVE ({tag})', f'{nr + 1:02d}_reward_gain.png', out, gain=True)]
 
 
 # ---- Milan week: real traffic, 7 days x 144 ten-minute slots = 1008 test episodes (user, 22 Nov 2026) ----
@@ -236,14 +260,15 @@ def milan_part(final_dir, seeds, out):
     n = min(len(df) for df in runs.values())
     tag = f'Milan week, {n} episodes'
 
-    return [milan_figure(agents, 'reward', 'Reward (points per SBS per step)', f'Test reward ({tag})', '01_reward.png',
+    return [milan_figure(runs, 'reward', 'Reward (points per SBS per step)', f'Test reward ({tag})', '01_reward.png',
                          out, ystep=100),
             tt.tr.reward_split(runs, out, {f'all {tag}': (0, n - 1)}, fname='02_reward_split.png'),
             milan_figure(runs, 'ee_kbit_per_j', 'SBS EE (kbit/J)', f'SBS energy efficiency ({tag})', '03_ee.png', out),
             milan_figure(runs, 'power_w', 'SBS power consumption (% of Always ACTIVE)',
                          f'SBS power consumption vs Always ACTIVE ({tag})', '04_power_pct.png', out, pct=True),
             milan_figure(runs, 'served_sinr_db', 'Served SINR (dB)', f'Served SINR ({tag})', '05_sinr.png', out,
-                         classes=True, ylim=(-3, 30))]
+                         classes=True, ylim=(-3, 30)),
+            *baseline_graphs(milan_figure, runs, out, tag, '06')]
 
 
 # ---- one PDF with all graphs, one per page, in the order above ----
