@@ -12,7 +12,14 @@
 #include <random>
 #include <sstream>
 using namespace ns3;
+
+// fyp-nr-train: one training or test episode of the 5G network (1 MBS + 5 SBSs + UEs).
+// The Python side (dfdrl) starts this program and chooses each SBS mode every 1 ms step.
+
 int main(int argc,char** argv) {
+ // ====================================================================================================
+ // 1. Settings (defaults; overridden from the command line)
+ // ====================================================================================================
  uint32_t openGymPort=0;
  std::string diagnosticsPrefix;
  bool diagnosticMcs0=false, mbsOffload=false, diagnosticUngatedSleep=false;
@@ -20,38 +27,35 @@ int main(int argc,char** argv) {
  bool verifyGymSerialization=false;
  std::string sbsLoads;
  uint32_t numSbs=7,numUesPerSbs=2,steps=1000,seed=13; double load=1;
- // Random layout (v10): each SBS gets U{uesMin..uesMax} UEs at a distance U(ueDistMin, ueDistMax) m and a uniform angle,
- // drawn from the simulator seed (so every episode has its own layout). Traffic grows with the UEs: SBS i offers
- // load * count_i / ueTrafficRef of the reference rate. uesMin = 0 keeps the fixed layout (uesPerSbs UEs at 15 m).
+ // Random layout: each SBS gets U{uesMin..uesMax} UEs at U(ueDistMin, ueDistMax) m (0 = not used).
  uint32_t uesMin=0,uesMax=0; double ueDistMin=10,ueDistMax=70,ueTrafficRef=10;
- // v14: keep the fixed layout (uesPerSbs UEs, v9 traffic) but place each UE at U(ueDistMin, ueDistMax) m and a uniform angle.
+ // Fixed UE count but random UE distance (not used in the final runs).
  bool ueDistRandom=false;
- // Random distances: redraw a UE's position until its own SBS is the nearest SBS (a UE is served by the cell it is in).
+ // Random distances: keep each UE nearest to its own SBS.
  bool ueNearestHome=false;
- // Multiplies every SBS's offered traffic (1 = v9; v14 lowers it so always ACTIVE still serves the farther UEs).
+ // Multiplier of every SBS's offered traffic.
  double trafficScale=1;
- // Indoor UEs (3GPP O2I): share of UE links that are outdoor-to-indoor, which adds building penetration loss, and the
- // share of those with the low-loss (vs high-loss) building model. 0 = all outdoor (ns-3 default, used up to v9).
+ // Indoor UEs (3GPP O2I): share of indoor UE links and share of those with the low-loss building model.
  double indoorShare=0,o2iLowLossShare=1;
- // v19: fixed layout from a CSV (columns sbs = 1-based SBS, distance_m, x_m, y_m; one row per UE, grouped by SBS). It sets
- // each SBS's UE count and every UE position (the same in every episode); traffic scales with the count as in the random layout.
+ // Fixed UE layout CSV (sbs, distance_m, x_m, y_m; one row per UE). Used in the final runs.
  std::string uePositions;
  double attachSeconds=0.5; // time for all UEs to attach before the first decision step and traffic
- std::string scheduler="tdma-rr"; // NR MAC scheduler: tdma-rr (up to v9), ofdma-rr, ofdma-pf
- // Antenna array side (rows = columns) of every gNB and UE; ns-3 default 4 (4x4, used up to v9). With ideal per-UE
- // beams 5G-LENA serves one beam per symbol, so many lightly loaded UEs each get whole slots; 1 = single element
- // (no beamforming gain): all UEs share the beam and OFDMA can serve several per slot.
+ std::string scheduler="tdma-rr"; // NR MAC scheduler: tdma-rr, ofdma-rr, ofdma-pf
+ // Antenna array rows = columns of every gNB and UE (ns-3 default 4).
  uint32_t antennaSide=4;
- // v10 pentagon radius (m) of the five SBSs around the MBS; 100 gives about 118 m between neighbouring SBSs.
+ // Radius (m) of the pentagon of five SBSs around the MBS.
  double sbsRing=100.0;
- // SBS carrier bandwidth (MHz) at 3.5 GHz; 20 up to v9. The MBS fallback carrier stays 20 MHz at 3.6 GHz.
+ // SBS carrier bandwidth (MHz) at 3.5 GHz. The MBS carrier is 20 MHz at 3.6 GHz.
  double sbsBandwidthMhz=20;
- // MBS transmit power (dBm); 23 (same as an SBS) up to v12. A macro cell normally transmits far more (3GPP UMa 44-49 dBm).
+ // MBS transmit power (dBm).
  double mbsTxPowerDbm=23;
- auto& refs=fyp::NrTrainingController::References(); // CP2 normalisation references (defaults = v9 layout) // The 10 KB ns-3 default RLC buffer (about 8 packets) tail-drops the backlog an SBS releases
- // on wake-up; use 1 MB. Still overridable, e.g. --ns3::LteRlcUm::MaxTxBufferSize=10240.
+ auto& refs=fyp::NrTrainingController::References(); // normalisation references of the state and reward
+ // RLC buffer of 1 MB, so the backlog an SBS releases on wake-up is not tail-dropped.
  Config::SetDefault("ns3::LteRlcUm::MaxTxBufferSize",UintegerValue(1024*1024));
  Config::SetDefault("ns3::LteRlcAm::MaxTxBufferSize",UintegerValue(1024*1024));
+ // ====================================================================================================
+ // 2. Command line and checks
+ // ====================================================================================================
  CommandLine cmd; cmd.AddValue("verifyGymSerialization","Compare gym containers against pipe values without TCP",verifyGymSerialization); cmd.AddValue("diagnosticUngatedSleep","Diagnostic-only legacy user-plane sleep behavior",diagnosticUngatedSleep); cmd.AddValue("mbsOffload","Experimental dual-interface MBS NR fallback",mbsOffload); cmd.AddValue("mbsCapacity","MBS admitted outstanding packet limit",mbsCapacity); cmd.AddValue("mbsPacketsPerStep","MBS application send budget per 1 ms",mbsPacketsPerStep); cmd.AddValue("openGymPort","Optional ns3-gym port (0 uses stdio)",openGymPort); cmd.AddValue("numSbs","SBS count",numSbs); cmd.AddValue("uesPerSbs","UEs per SBS",numUesPerSbs); cmd.AddValue("steps","control steps",steps); cmd.AddValue("seed","seed",seed); cmd.AddValue("load","offered load",load); cmd.AddValue("sbsLoads","Optional comma-separated load factor per SBS (overrides load*(0.7+0.1 i))",sbsLoads); cmd.AddValue("diagnosticsPrefix","Optional CSV diagnostic prefix (empty disables)",diagnosticsPrefix); cmd.AddValue("diagnosticMcs0","Diagnostic-only MCS-0 control; requires diagnosticsPrefix",diagnosticMcs0); cmd.AddValue("uesMin","Random layout: minimum UEs per SBS (0 = fixed layout)",uesMin); cmd.AddValue("uesMax","Random layout: maximum UEs per SBS",uesMax); cmd.AddValue("ueDistMin","Random layout: minimum UE-SBS distance (m)",ueDistMin); cmd.AddValue("ueDistMax","Random layout: maximum UE-SBS distance (m)",ueDistMax); cmd.AddValue("ueDistRandom","Fixed UE count, random UE-SBS distance U(ueDistMin, ueDistMax) m",ueDistRandom); cmd.AddValue("ueNearestHome","Random distances: keep each UE nearer to its own SBS than to any other",ueNearestHome); cmd.AddValue("trafficScale","Multiplier of every SBS offered traffic (1 = v9)",trafficScale); cmd.AddValue("ueTrafficRef","Random layout: UEs at which an SBS offers the reference load",ueTrafficRef); cmd.AddValue("indoorShare","Share of O2I (indoor) UE links, 3GPP building penetration loss (0 = all outdoor)",indoorShare); cmd.AddValue("o2iLowLossShare","Share of indoor links with the low-loss building model",o2iLowLossShare); cmd.AddValue("attachSeconds","Attach time before the first step and traffic (s)",attachSeconds); cmd.AddValue("scheduler","NR MAC scheduler: tdma-rr, ofdma-rr or ofdma-pf",scheduler); cmd.AddValue("antennaSide","Antenna array rows = columns of every gNB and UE (ns-3 default 4)",antennaSide); cmd.AddValue("sbsRing","Five-SBS layout: pentagon radius around the MBS (m)",sbsRing); cmd.AddValue("sbsBandwidthMhz","SBS carrier bandwidth (MHz)",sbsBandwidthMhz); cmd.AddValue("mbsTxPowerDbm","MBS transmit power (dBm)",mbsTxPowerDbm); cmd.AddValue("trafficRef","CP2 traffic reference lambda_max (packets per step)",refs.traffic); cmd.AddValue("rRefMbps","CP2 throughput reference R_ref (Mbps); also the full-load point of the SBS power model",refs.throughputMbps); cmd.AddValue("sinrMinDb","CP2 SINR normalisation lower bound (dB)",refs.sinrMinDb); cmd.AddValue("sinrMaxDb","CP2 SINR normalisation upper bound (dB)",refs.sinrMaxDb); cmd.AddValue("qMax","CP2 SBS buffer limit Q_i^max (packets)",refs.qMax); cmd.AddValue("packetSizeBytes","CP2 B_pkt, application packet size in bytes (default 1200; v22b 1500 as [29])",refs.packetBytes);cmd.AddValue("uePositions","Fixed layout CSV (sbs, distance_m, x_m, y_m per UE); empty = generated layout",uePositions); cmd.Parse(argc,argv);
  NS_ABORT_MSG_IF(indoorShare<0||indoorShare>1||o2iLowLossShare<0||o2iLowLossShare>1,"indoorShare and o2iLowLossShare must be in [0, 1]");
  // The MBS also attaches every UE (offloading), so with > 40 UEs in total it exceeds the 40 SRS slots of the default
@@ -72,12 +76,14 @@ int main(int argc,char** argv) {
  NS_ABORT_MSG_IF(fixedUes&&(randomUes||ueDistRandom),"uePositions cannot be combined with a random layout");
  NS_ABORT_MSG_IF((randomUes||fixedUes)&&ueTrafficRef<=0,"ueTrafficRef must be positive");
  NS_ABORT_MSG_IF(randomUes&&(uesMax<uesMin||ueDistMin<1||ueDistMax<ueDistMin),"invalid random-UE configuration");
+ // ====================================================================================================
+ // 3. UE layout (read the UE positions file)
+ // ====================================================================================================
  std::mt19937 layoutRng(seed*2654435761u+12345u); // layout depends only on the simulator seed
  std::vector<uint32_t> ueCounts(numSbs,numUesPerSbs);
  if(randomUes) for(auto& c:ueCounts) c=std::uniform_int_distribution<uint32_t>(uesMin,uesMax)(layoutRng);
 
- // ---- v19 fixed layout: read the UE positions file ----
- // One row per UE (columns sbs, distance_m, x_m, y_m), grouped by SBS (SBS1 first).
+ // Fixed layout: one row per UE (columns sbs, distance_m, x_m, y_m), grouped by SBS (SBS1 first).
  // Every episode uses exactly these positions; the UE count of each SBS is counted from the file.
  struct FixedUe
  {
@@ -147,6 +153,9 @@ int main(int argc,char** argv) {
  std::vector<uint32_t> ueHome; // UEs grouped by SBS: ueHome[ue] = its SBS
  for(uint32_t i=0;i<numSbs;i++) for(uint32_t k=0;k<ueCounts[i];k++) ueHome.push_back(i);
  const uint32_t numMbs=1,numUes=ueHome.size();
+    // ====================================================================================================
+    // 4. Create the base station nodes
+    // ====================================================================================================
     NodeContainer mbsNodes;
     mbsNodes.Create(numMbs);
 
@@ -161,9 +170,9 @@ int main(int argc,char** argv) {
               << " MBS and " << sbsNodes.GetN()
               << " SBS nodes." << std::endl;
 
-    // ------------------------------------------------------------
-    // 2. Position the base stations
-    // ------------------------------------------------------------
+    // ====================================================================================================
+    // 5. Position the base stations
+    // ====================================================================================================
 
     MobilityHelper mobility;
     mobility.SetMobilityModel(
@@ -189,7 +198,7 @@ int main(int argc,char** argv) {
     for (uint32_t i = 0; i < numSbs; ++i)
     {
         Vector p = sbsPositions[i];
-        if (numSbs == 5) // v10: regular pentagon, sbsRing m from the MBS (side = 1.176 sbsRing)
+        if (numSbs == 5) // regular pentagon, sbsRing m from the MBS (side = 1.176 sbsRing)
         {
             const double a = 3.14159265358979323846 * (0.5 + 2.0 * i / 5.0);
             p = Vector(sbsRing * std::cos(a), sbsRing * std::sin(a), 10.0);
@@ -200,9 +209,9 @@ int main(int argc,char** argv) {
     std::cout << "Base station positions configured."
               << std::endl;
 
-    // ------------------------------------------------------------
-    // 3. Create and position 140 UEs
-    // ------------------------------------------------------------
+    // ====================================================================================================
+    // 6. Create and position the UEs
+    // ====================================================================================================
 
     NodeContainer ueNodes;
     ueNodes.Create(numUes);
@@ -225,7 +234,7 @@ int main(int argc,char** argv) {
         {
             const uint32_t positionOnRing = ue % 10;
             double radius = 0, x = 0, y = 0;
-            if (fixedUes) // v19: the position from the CSV; the file's distance must match the simulator's SBS position
+            if (fixedUes) // the position from the CSV; the file's distance must match the simulator's SBS position
             {
                 const FixedUe& u = fixedLayout[ueIndex];
                 x = u.x; y = u.y; radius = std::hypot(x - sbsPosition.x, y - sbsPosition.y);
@@ -264,9 +273,9 @@ int main(int argc,char** argv) {
               << ueNodes.GetN()
               << " UEs." << std::endl;
 
-    // ------------------------------------------------------------
-    // 4. Create 5G-LENA helpers
-    // ------------------------------------------------------------
+    // ====================================================================================================
+    // 7. Create 5G-LENA helpers
+    // ====================================================================================================
 
     Ptr<NrPointToPointEpcHelper> epcHelper =
         CreateObject<NrPointToPointEpcHelper>();
@@ -279,9 +288,7 @@ int main(int argc,char** argv) {
 
     nrHelper->SetBeamformingHelper(beamformingHelper);
     nrHelper->SetEpcHelper(epcHelper);
-    // TDMA RR (default, up to v9): one UE per slot. OFDMA RR (v10): resource blocks shared by several UEs per slot, so a
-    // cell with many lightly loaded UEs is not limited to about one packet per slot. The sleep gate (patch 0003) is in
-    // the common NrMacSchedulerNs3::DoScheduleDl and applies to both.
+    // MAC scheduler: TDMA RR = one UE per slot; OFDMA RR = several UEs share a slot. The sleep gate applies to both.
     const TypeId schedulerType=TypeId::LookupByName(scheduler=="ofdma-rr"?"ns3::NrMacSchedulerOfdmaRR":
                                                     scheduler=="ofdma-pf"?"ns3::NrMacSchedulerOfdmaPF":"ns3::NrMacSchedulerTdmaRR");
     NS_ABORT_MSG_IF(scheduler!="tdma-rr"&&scheduler!="ofdma-rr"&&scheduler!="ofdma-pf","scheduler must be tdma-rr, ofdma-rr or ofdma-pf");
@@ -292,9 +299,9 @@ int main(int argc,char** argv) {
     std::cout << "5G-LENA helpers initialized."
               << std::endl;
 
-    // ------------------------------------------------------------
-    // 5. Configure NR operating band
-    // ------------------------------------------------------------
+    // ====================================================================================================
+    // 8. Configure NR operating band
+    // ====================================================================================================
 
     // Reuse settings from the verified connectivity test.
     // Frequency, bandwidth and UMi scenario are selected values,
@@ -326,9 +333,9 @@ int main(int argc,char** argv) {
     std::cout << "NR operating band configured: "
               << "3.5 GHz, " << sbsBandwidthMhz << " MHz." << std::endl;
 
-    // ------------------------------------------------------------
-    // 6. Install NR devices
-    // ------------------------------------------------------------
+    // ====================================================================================================
+    // 9. Install NR devices
+    // ====================================================================================================
 
     // gNB index 0 is the MBS.
     // gNB indices 1-7 are the SBSs.
@@ -386,9 +393,9 @@ int main(int argc,char** argv) {
               << ueNetDev.GetN()
               << " NR UE devices." << std::endl;
 
-    // ------------------------------------------------------------
-    // 7. Connect remote host to 5G core
-    // ------------------------------------------------------------
+    // ====================================================================================================
+    // 10. Connect remote host to 5G core
+    // ====================================================================================================
 
     Ptr<Node> pgw = epcHelper->GetPgwNode();
 
@@ -426,9 +433,9 @@ int main(int argc,char** argv) {
     std::cout << "Remote host connected to 5G core."
               << std::endl;
 
-    // ------------------------------------------------------------
-    // 8. Configure remote host routing
-    // ------------------------------------------------------------
+    // ====================================================================================================
+    // 11. Configure remote host routing
+    // ====================================================================================================
 
     Ipv4StaticRoutingHelper ipv4RoutingHelper;
 
@@ -444,9 +451,9 @@ int main(int argc,char** argv) {
     std::cout << "Remote host routing configured."
               << std::endl;
 
-    // ------------------------------------------------------------
-    // 9. Assign IP addresses to all UEs
-    // ------------------------------------------------------------
+    // ====================================================================================================
+    // 12. Assign IP addresses to all UEs
+    // ====================================================================================================
 
     internet.Install(ueNodes);
 
@@ -477,9 +484,9 @@ int main(int argc,char** argv) {
     std::cout << "Last UE IP: "
             << ueIpIface.GetAddress(numUes - 1) << std::endl;
 
-    // ------------------------------------------------------------
-    // 10. Attach UEs to the nearest gNB
-    // ------------------------------------------------------------
+    // ====================================================================================================
+    // 13. Print the cell ID of every base station
+    // ====================================================================================================
 
     std::cout << "\n=== NR gNB CELL MAPPING ===\n";
 
@@ -494,9 +501,14 @@ int main(int argc,char** argv) {
                 << std::endl;
     }
 
-    // Explicit owner association; strongest-RSRP dynamic reassociation is future work.
+    // ====================================================================================================
+    // 14. Attach each UE to its own SBS (and to the MBS for offloading)
+    // ====================================================================================================
     for (uint32_t i=0;i<numUes;i++) nrHelper->AttachToEnb(ueNetDev.Get(i),gnbNetDev.Get(ueHome[i]+1));
     if(mbsOffload) for(uint32_t i=0;i<numUes;i++) nrHelper->AttachToEnb(mbsUeNetDev.Get(i),gnbNetDev.Get(0));
+    // ====================================================================================================
+    // 15. Create the training controller and set each SBS load
+    // ====================================================================================================
     fyp::NrTrainingController controller(numSbs,ueCounts,steps,load);
     {
         std::vector<double> loads;
@@ -513,6 +525,9 @@ int main(int argc,char** argv) {
         if(!loads.empty()) controller.SetSbsLoads(loads);
         std::cout << "UE layout:"; for(uint32_t i=0;i<numSbs;i++) std::cout << " sbs" << i << "=" << ueCounts[i] << "UEs/load" << (loads.empty()?load*(.7+.1*i):loads[i]); std::cout << std::endl;
     }
+    // ====================================================================================================
+    // 16. Connect the Python agents and the SINR traces
+    // ====================================================================================================
     if(openGymPort)controller.ConfigureGym(openGymPort);
     if(!diagnosticsPrefix.empty())controller.ConfigureDiagnostics(diagnosticsPrefix);
     controller.SetVerifyGymSerialization(verifyGymSerialization);
@@ -535,7 +550,7 @@ int main(int argc,char** argv) {
     }
     if(controller.HasDiagnostics())for(uint32_t i=0;i<numSbs;i++) {
         bool connected=nrHelper->GetScheduler(gnbNetDev.Get(i+1),0)->TraceConnectWithoutContext("DlTbGrant",MakeBoundCallback(+[](fyp::NrTrainingController* c,uint32_t s,uint16_t r,uint8_t stream,uint8_t mcs,uint32_t rbg,uint32_t bytes,bool rejected){c->Grant(s,r,stream,mcs,rbg,bytes,rejected);},&controller,i));
-        // v21: the grant trace is optional (it is missing on the MBS-offload layout); the other diagnostics still run.
+        // The grant trace is optional; the other diagnostics still run.
         if(!connected) std::cerr<<"DIAG_NOTE sbs="<<i<<" candidate TB grant trace not available, grants.csv stays empty\n";
     }
     if(controller.HasDiagnostics())for(uint32_t i=0;i<numSbs;i++) {
@@ -547,6 +562,9 @@ int main(int argc,char** argv) {
     std::cout << "UE attachment initiated."
               << std::endl;
 
+    // ====================================================================================================
+    // 17. Run the episode
+    // ====================================================================================================
     Simulator::Schedule(Seconds(attachSeconds),&fyp::NrTrainingController::Start,&controller);
     Simulator::Stop(Seconds(attachSeconds+steps*.001+.001));
     Simulator::Run();

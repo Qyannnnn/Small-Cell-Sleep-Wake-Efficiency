@@ -14,9 +14,13 @@
 #include <array>
 #include <algorithm>
 namespace fyp {
-// Application-level queues and deadlines; delivery is only acknowledged by UE UDP Rx.
-// Optional dual-interface NR fallback; no single-radio handover is claimed.
+// NrTrainingController: runs one episode inside ns-3. Each 1 ms step it applies the SBS modes chosen by the
+// Python agents, generates and delivers packets, measures SINR and power, and returns the state and reward.
+// Packets have a 50 ms deadline; a packet counts as delivered only when the UE receives it.
 class NrTrainingController {
+ // ====================================================================================================
+ // 1. Episode state (packets, queues, SINR, power)
+ // ====================================================================================================
  struct Record { uint32_t owner,ue; double arrival; bool sent=false,mbs=false; };
  struct Stats { uint32_t arrivals=0,delivered=0,sbsDelivered=0,mbsDelivered=0,overflow=0,expiry=0,start=0; double delaySum=0; };
  AsmEnvironment fsm;
@@ -39,7 +43,7 @@ class NrTrainingController {
  std::vector<double> ueSinrSum,ueSinrLast;
  std::vector<uint32_t> ueSinrCount;
 
- // v21 served SINR (reporting only, not part of the CP2 state): the SINR of the link that actually serves each UE.
+ // Served SINR (reporting only, not part of the CP2 state): the SINR of the link that actually serves each UE.
  // While its SBS can serve, that is the SBS link; while the SBS sleeps or switches, the UE is served by the MBS,
  // so the MBS-link SINR is used. Same bookkeeping as above: interval mean, the last mean is kept when no new sample.
  std::vector<double> ueMbsSinrSum,ueMbsSinrLast,ueEpMbsSinrSum;
@@ -55,6 +59,9 @@ class NrTrainingController {
  bool enforceDataGate=true,verifyGymSerialization=false;
  double mbsPower=11.7,mbsEnergy=0;
  uint64_t mbsEligible=0,mbsAdmitted=0,mbsAttempts=0,mbsAccepted=0,mbsDelivered=0,mbsExpired=0,mbsRadioFrames=0;
+ // ====================================================================================================
+ // 2. MBS offloading queue
+ // ====================================================================================================
  double MbsFree() const {return mbsQueue?formula::mbsFree(mbsBudget,mbsIntervalUsed):0.0;}
  void AdmitMbs() {
   if(!mbsQueue)return;
@@ -85,6 +92,9 @@ class NrTrainingController {
  std::string snapshot;
  uint64_t totalGenerated=0,totalDelivered=0,totalDropped=0,late=0;
  std::unique_ptr<NrPacketDiagnostics> diagnostics;
+ // ====================================================================================================
+ // 3. State and reward references
+ // ====================================================================================================
  static AsmEnvironment::Config Config(uint32_t n,uint32_t u) {
   AsmEnvironment::Config c; c.numSbs=n; c.uesPerSbs=u; c.arrivalsPerSbsAtLoad1=0; c.sbsCapacityPerStep=0; c.mbsCapacityPerStep=0;
   const auto& r=References(); c.trafficReference=r.traffic; c.throughputReferenceMbps=r.throughputMbps; c.sinrMinDb=r.sinrMinDb; c.sinrMaxDb=r.sinrMaxDb; c.qMax=r.qMax;
@@ -93,13 +103,15 @@ class NrTrainingController {
  }
 public:
  // Normalisation references of the CP2 state and reward (CP2 gives no values; calibrated from measurements of each
- // network layout). Defaults = the v9 layout (7 SBS x 2 UEs). Set before constructing the controller.
+ // network layout). Set before constructing the controller.
  // qMax = CP2 Q_i^max (packets owned by an SBS, including those inside its NR stack).
- // packetBytes = CP2 B_pkt, the size of every application packet (v22b, 25 Nov 2026: 1500 as in [29] Razzac 2023;
- // default 1200 = up to v22, so earlier runs reproduce exactly).
+ // packetBytes = CP2 B_pkt, the size of every application packet (the final runs pass 1500).
  struct Refs { double traffic=15.0,throughputMbps=75.0,sinrMinDb=40.0,sinrMaxDb=80.0; uint32_t qMax=100,packetBytes=1200; };
  static Refs& References() { static Refs r; return r; }
 private:
+ // ====================================================================================================
+ // 4. Packets: arrive, send to UE, receive, expire
+ // ====================================================================================================
  uint32_t Backlog(uint32_t i) const { uint32_t k=0; for(const auto& [key,r]:pending)if(r.owner==i)++k; return k; }
  double WaitingAge(uint32_t i) const { double age=0; for(const auto& [key,r]:pending)if(r.owner==i)age+=std::max(0.0,ns3::Simulator::Now().GetSeconds()-r.arrival);return age; }
  void Send(uint32_t key) {
@@ -158,6 +170,9 @@ private:
    else ++it;
   }
  }
+ // ====================================================================================================
+ // 5. State of each agent (buffer, SINR, observation)
+ // ====================================================================================================
  // Packets owned by SBS i that are not held by the MBS (unsent or in the SBS NR stack).
  uint32_t SbsBuffer(uint32_t i) const { uint32_t k=0; for(const auto& [key,r]:pending)if(r.owner==i&&!r.mbs)++k; return k; }
  // CP2 SINR: per-UE mean of this interval's linear samples (the last mean is kept when a UE
@@ -174,7 +189,7 @@ private:
   UpdateServedSinr();
  }
 
- // v21 served SINR per SBS = mean over its UEs of each UE's serving-link SINR in dB (SBS link if the SBS can serve,
+ // Served SINR per SBS = mean over its UEs of each UE's serving-link SINR in dB (SBS link if the SBS can serve,
  // MBS link otherwise). UEs without any sample on their serving link yet are left out (servedUes counts the rest).
  // Network SINR = mean over all served UEs = sum(servedSinrDb * servedUes) / sum(servedUes), done in Python.
  void UpdateServedSinr() {
@@ -223,6 +238,9 @@ private:
   snapshot=output.str().substr(5);
   if(gym) gym->NotifyCurrentState(); else std::cout<<output.str()<<std::endl;
  }
+ // ====================================================================================================
+ // 6. One 1 ms decision step: apply the actions, update power and reward
+ // ====================================================================================================
  void Tick() {
   Expire();
   UpdateSinr();
@@ -262,13 +280,16 @@ private:
   ++tick; ns3::Simulator::Schedule(ns3::Seconds(dt),&NrTrainingController::Tick,this);
  }
 public:
+ // ====================================================================================================
+ // 7. Setup called from fyp-nr-train.cc (traces, loads, sockets)
+ // ====================================================================================================
  void SetDiagnosticUngatedSleep(bool ungated) {enforceDataGate=!ungated;}
  void ConfigureService(bool enabled,uint32_t capacity,uint32_t budget) {
   mbsBudget=budget;
   if(enabled)mbsQueue=std::make_unique<MbsAdmissionQueue>(n,capacity);
  }
  void MbsRadio(ns3::Ptr<const ns3::PacketBurst> burst,ns3::Time duration) {++mbsRadioFrames;if(diagnostics)diagnostics->Radio(n,burst,duration,true,23.0);}
- // MBS-to-UE data SINR. Not in the CP2 state (that is the SBS-to-UE SINR); v21 uses it for the served SINR of UEs
+ // MBS-to-UE data SINR. Not in the CP2 state (that is the SBS-to-UE SINR); it is used for the served SINR of UEs
  // whose SBS is asleep or switching (reporting only).
  void MbsSinr(uint32_t ue,uint16_t cell,uint16_t rnti,double linear,uint16_t bwp,uint8_t stream) {
   if(diagnostics)diagnostics->Sinr(ue,ueSbs[ue],cell,rnti,linear,bwp,stream);
@@ -326,6 +347,9 @@ public:
    if(diagnostics) { diagnostics->Event("bind",ueSbs[ue],ue,0,0,bound); diagnostics->Event("connect",ueSbs[ue],ue,0,0,connected); }
   }
  }
+ // ====================================================================================================
+ // 8. Link to the Python agents (ns3-gym: state, action mask, reward terms)
+ // ====================================================================================================
  ns3::Ptr<ns3::OpenGymSpace> GymActionSpace() {
   return ns3::CreateObject<ns3::OpenGymBoxSpace>(0,3,std::vector<uint32_t>{n},ns3::TypeNameGet<uint32_t>());
  }
@@ -379,6 +403,9 @@ public:
   gym->SetGetExtraInfoCb(ns3::MakeCallback(&NrTrainingController::GymInfo,this));
   gym->SetExecuteActionsCb(ns3::MakeCallback(&NrTrainingController::GymActions,this));
  }
+ // ====================================================================================================
+ // 9. Start the episode
+ // ====================================================================================================
  void Start() { Tick(); for(uint32_t i=0;i<n;i++)ns3::Simulator::Schedule(ns3::Seconds(rng[i]->GetValue()),&NrTrainingController::Arrive,this,i); }
 };
 }

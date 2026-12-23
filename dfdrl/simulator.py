@@ -23,7 +23,9 @@ ACTIONS = ('ACTIVE', 'SM1', 'SM2', 'SM3')
 TERMS = ('energy', 'throughput', 'loss', 'delay', 'switching')
 
 
-# ---- one observation of all SBSs ----
+# =====================================================================================================================
+# 1. One observation of all SBSs
+# =====================================================================================================================
 
 @dataclass
 class Observation:
@@ -51,7 +53,9 @@ class Observation:
         return cls(states, masks, terms, raw.get('metrics', []), bool(raw.get('done', False)), raw)
 
 
-# ---- the simulator process ----
+# =====================================================================================================================
+# 2. The simulator process
+# =====================================================================================================================
 
 class Ns3Simulator:
     """Starts one simulator run per episode and exchanges observations and actions with it over stdio."""

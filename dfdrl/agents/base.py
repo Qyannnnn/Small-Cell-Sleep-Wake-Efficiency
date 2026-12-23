@@ -9,6 +9,10 @@ from abc import ABC, abstractmethod
 import numpy as np
 
 
+# =====================================================================================================================
+# 1. The Agent base class: what every agent must be able to do
+# =====================================================================================================================
+
 class Agent(ABC):
     algo = 'agent'
 
@@ -65,7 +69,9 @@ class Agent(ABC):
         return len(self.replay_buffer)
 
 
-# ---- shared helper: epsilon-greedy choice over the feasible actions ----
+# =====================================================================================================================
+# 2. Shared helper: epsilon-greedy choice over the feasible actions
+# =====================================================================================================================
 
 def epsilon_greedy(values, action_mask, epsilon, explore_active_prob, explore=True):
     """With probability epsilon a random feasible action (ACTIVE with probability explore_active_prob when ACTIVE is
@@ -81,6 +87,10 @@ def epsilon_greedy(values, action_mask, epsilon, explore_active_prob, explore=Tr
         return int(random.choice(feasible.tolist()))
     return values(mask)
 
+
+# =====================================================================================================================
+# 3. The Always ACTIVE baseline
+# =====================================================================================================================
 
 class FixedActionAgent(Agent):
     """Baseline: every step the same action (0 = Always ACTIVE). Fails loudly if that action is ever masked."""

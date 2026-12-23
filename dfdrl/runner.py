@@ -19,6 +19,10 @@ import numpy as np
 from .recorder import EpisodeStats, fingerprint
 
 
+# =====================================================================================================================
+# 1. What one episode runs and what it returns
+# =====================================================================================================================
+
 @dataclass
 class EpisodeSpec:
     """What one episode runs: simulator seed, traffic load, and optionally per-SBS loads (load trace rows)."""
@@ -37,6 +41,10 @@ class EpisodeResult:
     last: object              # last Observation
     summary: dict = field(default_factory=dict)
 
+
+# =====================================================================================================================
+# 2. The episode loop
+# =====================================================================================================================
 
 class EpisodeRunner:
 
@@ -72,9 +80,8 @@ class EpisodeRunner:
             for i, a in enumerate(agents):
                 actions[i] = choose_action(i, a, obs.states[i], obs.masks[i], global_step)
 
-            # 2. one millisecond of the network. A rare ns-3 crash (NS_ASSERT in network/model/buffer.cc with 1500-byte
-            #    packets, ~0.05% of episodes, 25 Nov 2026) ends the episode early: the steps before it are kept, the
-            #    agents close the episode, and the summary records where it stopped (truncated_at_step).
+            # 2. one millisecond of the network. A rare ns-3 crash (about 0.05% of episodes) ends the episode early:
+            #    the steps before it are kept and the summary records where it stopped (truncated_at_step).
             try:
                 nxt = self.sim.step(actions)
             except RuntimeError as exc:

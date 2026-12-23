@@ -34,6 +34,25 @@ The two programs exchange one line per step through a standard input/output pipe
 | Changes to 5G-LENA | `patches/0005-nr-v2.6-final-applied.patch` (the downlink sleep gate and SINR trace, exactly as used) |
 | Checks | `tests/` (formulas in C++, reward, DDQN learning target, learning-rate decay); `real_reward.py` is the reference reward used by `tests/check_reward.py` |
 
+### Reading the code
+
+- **Training** starts in `train.py` and **testing** in `evaluate.py`. Each main file is split into numbered
+  sections (`# 1. ...` in Python, `// 1. ...` in C++), so it can be read from top to bottom.
+- Main classes, in the order one step uses them:
+
+| Class | File | Role |
+| --- | --- | --- |
+| `NetworkConfig`, `TrainConfig` | `dfdrl/config.py` | All settings in one place |
+| `Trainer` | `dfdrl/trainer.py` | Runs the training episodes and FedAvg rounds |
+| `EpisodeRunner` | `dfdrl/runner.py` | One episode: state -> actions -> reward, step by step |
+| `Ns3Simulator` | `dfdrl/simulator.py` | Starts `fyp-nr-train` and reads its state lines |
+| `Agent` -> `DDQNAgent`, `PPOAgent`, `QLearningAgent` | `dfdrl/agents/` | One agent per SBS (same interface) |
+| `FedAvgServer` | `dfdrl/federated.py` | Weighted average of the agent models |
+| `RewardFunction` | `dfdrl/reward.py` | The reward from the five terms |
+| `Evaluator` | `dfdrl/evaluator.py` | Tests trained models on the test seeds |
+| `NrTrainingController` | `nr-training-controller.h` | Inside ns-3: packets, SINR, power, state and reward each 1 ms |
+| `SmallCell`, `MacroCell`, `AsmEnvironment` | `asm-env-v2.h` | Sleep modes, timing, action mask and power model |
+
 ## Final settings (as in Chapter 3 of the report)
 
 - Network `v22` (`dfdrl/config.py`): MBS 43 dBm on its own 20 MHz carrier (3.6 GHz); SBSs 23 dBm on one shared 20 MHz

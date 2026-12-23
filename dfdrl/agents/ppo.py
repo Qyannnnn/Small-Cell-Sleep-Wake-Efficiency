@@ -15,7 +15,9 @@ from ..simulator import ACTION_DIM, STATE_DIM
 from .neural import NeuralAgent
 
 
-# ---- network ----
+# =====================================================================================================================
+# 1. Network
+# =====================================================================================================================
 
 class ActorCritic(nn.Module):
     """Two separate networks (tanh): actor -> 4 action logits, critic -> 1 state value."""
@@ -61,7 +63,9 @@ class RunningStats:
         return math.sqrt(self.var) + 1e-8
 
 
-# ---- the agent ----
+# =====================================================================================================================
+# 2. The agent
+# =====================================================================================================================
 
 class PPOAgent(NeuralAgent):
     algo = 'ppo'
@@ -87,7 +91,7 @@ class PPOAgent(NeuralAgent):
         #   value normalisation: the critic learns returns scaled by their running mean and std;
         #   value clipping: the critic's prediction moves at most `clip` per update;
         #   time-limit bootstrap: an episode end (128 steps) is a time limit, not the end of the network, so the
-        #   advantage still adds gamma x V(next state) there (only the GAE chain stops; added 26 Nov 2026).
+        #   advantage still adds gamma x V(next state) there (only the GAE chain stops).
         self.base_lr, self.lr_final_fraction, self.anneal_updates = learning_rate, lr_final_fraction, anneal_updates
         self.target_kl, self.value_norm, self.value_clip = target_kl, value_norm, value_clip
         self.bootstrap_time_limit = bootstrap_time_limit

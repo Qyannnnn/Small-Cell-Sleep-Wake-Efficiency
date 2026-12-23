@@ -17,7 +17,9 @@ from .base import epsilon_greedy
 from .neural import NeuralAgent
 
 
-# ---- network and replay memory ----
+# =====================================================================================================================
+# 1. Network and replay memory
+# =====================================================================================================================
 
 class QNetwork(nn.Module):
     """10 state inputs -> two hidden layers (ReLU) -> one value per action."""
@@ -55,7 +57,9 @@ class ReplayBuffer:
         return len(self.buffer)
 
 
-# ---- the agent ----
+# =====================================================================================================================
+# 2. The agent
+# =====================================================================================================================
 
 class DDQNAgent(NeuralAgent):
     algo = 'ddqn'
@@ -69,9 +73,8 @@ class DDQNAgent(NeuralAgent):
                            explore_active_prob=explore_active_prob, hidden=list(hidden), n_step=n_step, loss=loss,
                            lr_final_fraction=lr_final_fraction, anneal_updates=anneal_updates)
 
-        # Learning-rate decay (v22, convergence): linear from learning_rate to learning_rate x lr_final_fraction over
-        # anneal_updates updates, so late updates are small and the policy settles ([29] Razzac 2023: decaying
-        # learning rate "to accelerate convergence"). 1.0 or 0 updates = constant learning rate (up to v21).
+        # Learning-rate decay: linear from learning_rate to learning_rate x lr_final_fraction over anneal_updates
+        # updates, so late updates are small and the policy settles [29]. 1.0 or 0 updates = constant learning rate.
         self.base_lr, self.lr_final_fraction, self.anneal_updates = learning_rate, lr_final_fraction, anneal_updates
         self.gamma, self.batch_size, self.target_sync = gamma, batch_size, target_sync
         self.explore_active_prob = explore_active_prob

@@ -1,6 +1,7 @@
 """Testing of trained models and of the Always ACTIVE baseline (report Section 3.8).
 
-The trained agents act greedily (DDQN and Q-learning: highest value; PPO: most likely action) and do not learn.
+The trained agents do not learn. DDQN and Q-learning take the highest-value action; PPO takes its most likely
+action, or samples from its policy with --sample-actions (used for the final tests).
 The baseline is a FixedActionAgent that always chooses ACTIVE. Both run through the same EpisodeRunner as training,
 on the same list of test episodes (simulator seed + load per episode), so every method meets identical traffic.
 """
@@ -20,7 +21,9 @@ from .runner import EpisodeRunner, EpisodeSpec
 from .simulator import Ns3Simulator
 
 
-# ---- test plans: which episodes to run ----
+# =====================================================================================================================
+# 1. Test plans: which episodes to run
+# =====================================================================================================================
 
 def fixed_load_plan(load, episodes, base_seed):
     """`episodes` test episodes at one load; episode k uses simulator seed base_seed + k."""
@@ -45,7 +48,9 @@ def load_trained_agents(checkpoint_dir, n_agents, episode=None):
     return [load_agent(Path(checkpoint_dir) / name(i)) for i in range(n_agents)]
 
 
-# ---- the evaluator ----
+# =====================================================================================================================
+# 2. The evaluator
+# =====================================================================================================================
 
 class Evaluator:
 

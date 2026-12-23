@@ -2,7 +2,7 @@
 
     steps.csv            one row per SBS per 1 ms step (action, reward and its five parts, metrics)
     episodes.csv         one row per SBS per episode (totals: energy, packets, drop, delay, actions)
-    transitions.jsonl    every raw step (state, mask, terms, next state), for verify-evidence.py
+    transitions.jsonl    every raw step (state, mask, terms, next state), for checking a run
     fedavg.jsonl         one line per FedAvg round
     episode-persistence.jsonl   fingerprints of every agent at the start and end of each episode
     config.json, summary.json
@@ -31,7 +31,9 @@ LOGS = {'steps': 'steps.csv', 'episodes': 'episodes.csv', 'transitions': 'transi
         'fedavg': 'fedavg.jsonl', 'persistence': 'episode-persistence.jsonl'}
 
 
-# ---- per-episode totals of one SBS ----
+# =====================================================================================================================
+# 1. Per-episode totals of one SBS
+# =====================================================================================================================
 
 class EpisodeStats:
 
@@ -60,7 +62,9 @@ class EpisodeStats:
         return [x for agent in self.losses for x in agent]
 
 
-# ---- fingerprint of an agent (detects an agent silently reset between episodes) ----
+# =====================================================================================================================
+# 2. Fingerprint of an agent (detects an agent silently reset between episodes)
+# =====================================================================================================================
 
 def fingerprint(agent):
     def digest(value):
@@ -90,7 +94,9 @@ def fingerprint(agent):
                 replay_sha256=digest(list(agent.replay_buffer.buffer)) if hasattr(agent.replay_buffer, 'buffer') else '')
 
 
-# ---- the writer ----
+# =====================================================================================================================
+# 3. The writer
+# =====================================================================================================================
 
 class RunRecorder:
 

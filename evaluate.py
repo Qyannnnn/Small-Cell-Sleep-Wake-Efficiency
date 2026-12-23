@@ -17,6 +17,10 @@ from dfdrl.evaluator import Evaluator, baseline_agents, fixed_load_plan, load_tr
 HERE = Path(__file__).resolve().parent
 
 
+# =====================================================================================================================
+# 1. Testing: build the test episodes and agents, run the Evaluator
+# =====================================================================================================================
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--network', choices=sorted(NETWORKS), default='v22')

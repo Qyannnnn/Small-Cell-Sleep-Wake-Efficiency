@@ -18,7 +18,9 @@ from .base import Agent, epsilon_greedy
 MODE = slice(3, 7)       # the one-hot operating mode inside the state
 
 
-# ---- state -> table row ----
+# =====================================================================================================================
+# 1. State -> table row
+# =====================================================================================================================
 
 class StateDiscretiser:
     """Bin edges of each continuous state input (0-1); the mode comes from the one-hot block.
@@ -26,18 +28,11 @@ class StateDiscretiser:
     EDGES = dict(traffic=[0.1, 0.25, 0.5, 0.75], buffer=[0.05, 0.2, 0.5, 0.8], sinr=[1 / 3, 2 / 3],
                  dwell=[1e-9, 0.5], transition=[1e-9], mbs_free=[1 / 3, 2 / 3])
 
-    # Q fix round 2 (28 Nov 2026): 'fine' = 10 traffic bins instead of 5, placed where the traffic input really is.
-    # Measured (results/diagnose-qlearning-active_20261127-2345/traffic_feature.txt): mean traffic input 0.05 at
-    # load 0.3, 0.08 at 0.5, 0.16 at 1.0 (~0.16 x load), so the original edges 0.1 / 0.25 / ... put loads 0.3-0.6 in
-    # one row and used only 2-3 of the 5 bins. Fine edges = traffic input at loads 0.25, 0.4, 0.55, 0.7, 0.85, 1.0,
-    # 1.25, 1.5, 1.75. 10,800 rows. 'coarse' = the original 5,400-row table (default; every earlier model).
+    # Optional finer bins (not used in the final runs, which use the coarse EDGES above).
+    # 'fine' traffic = 10 bins at the traffic input of loads 0.25, 0.4, ..., 1.75 (traffic input is about 0.16 x load).
     FINE_TRAFFIC = [0.04, 0.064, 0.088, 0.112, 0.136, 0.16, 0.2, 0.24, 0.28]
 
-    # Q fix round 9 (28 Nov 2026): 'fine' buffer = 10 bins instead of 5. Measured (results/pilot-v22b-q-fix9_...,
-    # buffer_feature.txt): while an SBS sleeps its queue is 0-3 packets at the median and 4-16 at p99 (buffer input =
-    # queue / q_max 100), so the original edges 0.05 / 0.2 / 0.5 / 0.8 put 83-99.6 % of sleeping steps in bin 0 and
-    # never use bins 2-4: the table cannot see the queue building up, so it cannot learn when to wake. Fine edges =
-    # 1, 2, 3, 4, 5, 7, 10, 15, 25 packets. 'coarse' = the original edges (default; every earlier model).
+    # 'fine' buffer = 10 bins at 1, 2, 3, 4, 5, 7, 10, 15, 25 waiting packets.
     FINE_BUFFER = [0.005, 0.015, 0.025, 0.035, 0.05, 0.07, 0.1, 0.15, 0.25]
 
     def __init__(self, traffic_bins='coarse', buffer_bins='coarse'):
@@ -85,7 +80,9 @@ class NoOptimizer:
         return {}
 
 
-# ---- the agent ----
+# =====================================================================================================================
+# 2. The agent
+# =====================================================================================================================
 
 class QLearningAgent(Agent):
     algo = 'qlearning'
@@ -100,9 +97,8 @@ class QLearningAgent(Agent):
                            lr_final_fraction=lr_final_fraction, anneal_updates=anneal_updates)
         self.alpha, self.gamma = learning_rate, gamma
 
-        # Step-size floor decay (v22, convergence, same rule as the DDQN / PPO learning-rate decay): the minimum step
-        # alpha falls linearly to alpha x lr_final_fraction over anneal_updates updates ([29] Razzac 2023).
-        # 1.0 or 0 updates = constant floor (up to v21).
+        # Step-size floor decay (same rule as the DDQN / PPO learning-rate decay): the minimum step alpha falls
+        # linearly to alpha x lr_final_fraction over anneal_updates updates [29]. 1.0 or 0 updates = constant floor.
         self.base_alpha, self.lr_final_fraction, self.anneal_updates = learning_rate, lr_final_fraction, anneal_updates
         self.explore_active_prob = explore_active_prob
 

@@ -18,6 +18,10 @@ from dfdrl.trainer import Trainer
 HERE = Path(__file__).resolve().parent
 
 
+# =====================================================================================================================
+# 1. Reading the command line
+# =====================================================================================================================
+
 def parse_hyper(pairs):
     """['lr=0.001', 'hidden=[64,64]'] -> {'lr': 0.001, 'hidden': [64, 64]}"""
     out = {}
@@ -29,6 +33,10 @@ def parse_hyper(pairs):
             out[key] = value
     return out
 
+
+# =====================================================================================================================
+# 2. Training: build the settings and run the Trainer
+# =====================================================================================================================
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
