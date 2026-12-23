@@ -5,8 +5,8 @@ Examples:
   .venv/bin/python evaluate.py --models results/x/fed-ddqn-seed13 --load 0.5 --episodes 150 --seed 91000 --output ...
   # the same episodes with every SBS always ACTIVE
   .venv/bin/python evaluate.py --baseline --load 0.5 --episodes 150 --seed 91000 --output ...
-  # the Milan week (one episode per trace row, per-SBS loads from the trace)
-  .venv/bin/python evaluate.py --models ... --trace traces/milan-week.csv --seed 95000 --output ...
+  # one episode per row of a load trace (per-SBS loads from the trace), e.g. Always ACTIVE on the training episodes
+  .venv/bin/python evaluate.py --baseline --trace results/x/replay/training-episodes-seed13.csv --seed 13 --output ...
 """
 import argparse
 from pathlib import Path
@@ -26,7 +26,7 @@ def main():
     ap.add_argument('--checkpoint-episode', type=int, default=None, help='Test agent-<i>-epNNNN.pt instead')
     ap.add_argument('--load', type=float, help='Fixed load of every test episode')
     ap.add_argument('--episodes', type=int, default=150)
-    ap.add_argument('--trace', type=Path, help='Test-set or Milan CSV: one episode per row')
+    ap.add_argument('--trace', type=Path, help='Load trace CSV: one episode per row')
     ap.add_argument('--trace-rows', default='', help='Row range start:end of the trace')
     ap.add_argument('--seed', type=int, required=True, help='Simulator seed of the first test episode (k: seed + k)')
     ap.add_argument('--steps', type=int, default=0, help='Steps per episode (0 = the network value, 128)')

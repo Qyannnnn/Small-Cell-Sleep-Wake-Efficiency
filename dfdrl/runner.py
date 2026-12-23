@@ -21,7 +21,7 @@ from .recorder import EpisodeStats, fingerprint
 
 @dataclass
 class EpisodeSpec:
-    """What one episode runs: simulator seed, traffic load, and optionally per-SBS loads (Milan trace rows)."""
+    """What one episode runs: simulator seed, traffic load, and optionally per-SBS loads (load trace rows)."""
     episode: int
     seed: int
     load: float

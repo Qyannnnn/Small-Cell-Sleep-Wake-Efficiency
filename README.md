@@ -26,12 +26,13 @@ The two programs exchange one line per step through a standard input/output pipe
 | Network, sleep modes, state, mask, reward | `fyp-nr-train.cc`, `nr-training-controller.h`, `asm-env-v2.h`, `methodology-formulas.h`, `mbs-admission-queue.h` |
 | Agents and training | `dfdrl/` (`agents/ddqn.py`, `agents/ppo.py`, `agents/qlearning.py`, `federated.py`, `trainer.py`, `config.py`), `train.py` |
 | Testing | `evaluate.py` (trained models or `--baseline` = Always ACTIVE) |
+| Hyperparameter grid search | `pipeline-v22.py` (grid of 8 settings per algorithm, validation, selection) |
 | Final experiment chain | `pipeline-v22b.py` (training, tests, Always ACTIVE replay of the training episodes) |
 | Network layout | `layouts/v22-ue-positions-10x5.csv` (made by `layouts/make-v22-layout.py`) |
-| Chapter 4 graphs and numbers | `plot-ch4-training.py` (Figures 4.1-4.6, Table 4.1), `plot-ch4-tests.py` (Figures 4.7-4.11, Tables 4.2-4.4) |
+| Chapter 4 graphs and numbers | `plot-ch4-training.py` (Figures 4.1-4.6, Table 4.1), `plot-ch4-tests.py` (Figures 4.7-4.11, Tables 4.2-4.4); they load the shared plot helpers `plot-v21-*.py`, `plot-v22b-*.py` and `plot-episode-metrics.py` |
 | Shareable results | `final-results/` (made by `export-final-results.py`, see below) |
 | Changes to 5G-LENA | `patches/0005-nr-v2.6-final-applied.patch` (the downlink sleep gate and SINR trace, exactly as used) |
-| Checks | `tests/` |
+| Checks | `tests/` (formulas in C++, reward, DDQN learning target, learning-rate decay); `real_reward.py` is the reference reward used by `tests/check_reward.py` |
 
 ## Final settings (as in Chapter 3 of the report)
 
@@ -64,6 +65,8 @@ Quick checks, run from this folder:
 PYTHONPATH=. .venv/bin/python tests/check_reward.py
 PYTHONPATH=. .venv/bin/python tests/check_decay.py
 PYTHONPATH=. .venv/bin/python tests/check_imports.py
+PYTHONPATH=. .venv/bin/python tests/test-ddqn-methodology.py
+g++ -std=c++17 -I. tests/test-methodology-formulas.cc -o /tmp/test-formulas && /tmp/test-formulas
 ```
 
 ## Run
@@ -131,10 +134,9 @@ over the five seeds or models.
 | Always ACTIVE | 0% | 0.211 | 0.95% | 22.2 dB | 224.5 |
 
 In training, Federated DDQN reached a higher and more consistent reward than Independent DDQN (370, seeds 357-382,
-against 326, seeds 258-392).
+against 326, seeds 259-392).
 
 ## Limitations
 
 - Simulation only: one fixed layout of 5 SBSs and 50 indoor users, synthetic Poisson traffic, modelled power.
-- Older experiments (earlier network versions, the Milan trace tests and the grid searches) are kept in the git
-  history of the other branches. They are not part of the final report.
+- This repository holds only the code and results of the final experiments in the report.

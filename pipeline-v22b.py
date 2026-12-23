@@ -11,7 +11,7 @@ Design (the same for every agent):
 
 Phases (finished runs are skipped, unfinished trainings resume, so the chain can simply be started again):
   1 final   5 methods x 5 seeds
-  2 tests   every model and Always ACTIVE: 150 test seeds at loads 0.3 / 0.5 / 1.0 + the Milan week
+  2 tests   every model and Always ACTIVE: 150 test seeds at loads 0.3 / 0.5 / 1.0
   3 replay  Always ACTIVE on the training episodes of every seed (baseline line of the training graphs and the
             reward gain over Always ACTIVE used for the convergence check), in chunks of 100 episodes
 Usage: .venv/bin/python pipeline-v22b.py --ts YYYYmmdd-HHMM [--parallel 25] [--smoke]
@@ -51,8 +51,7 @@ SETTINGS = {   # algo: (epsilon horizon, agent hyperparameters) - v21 grid choic
 }
 METHODS = {'fed-ddqn': ('ddqn', True), 'ind-ddqn': ('ddqn', False), 'fed-ppo': ('ppo', True),
            'ind-ppo': ('ppo', False), 'fed-qlearning': ('qlearning', True)}
-TESTS = dict(loads=['0.3', '0.5', '1.0'], episodes=2 if args.smoke else 150, seed=91000,
-             milan='traces/milan-week.csv', milan_rows='0:3' if args.smoke else '0:1008', milan_seed=95000)
+TESTS = dict(loads=['0.3', '0.5', '1.0'], episodes=2 if args.smoke else 150, seed=91000)
 
 tag = 'v22b-smoke' if args.smoke else 'v22b'
 FINAL = HERE / 'results' / f'final-{tag}_{args.ts}'
@@ -152,20 +151,6 @@ for load in TESTS['loads']:
     for (method, s), (algo, run) in runs.items():
         sample = ['--sample-actions'] if algo == 'ppo' else []
         jobs.append((evaluate(['--models', run, *sample], plan, base / f'{method}-seed{s}'), base / f'{method}-seed{s}'))
-# The Milan week (1,008 rows = 1,008 episodes, ~7.6 h as one job) runs in chunks of 126 rows, so the 26 long jobs
-# spread evenly over the cores (26 Nov night; speed only). Row k keeps simulator seed milan_seed + k, exactly as in
-# one job; chunk folders <name>-rows<first row> are merged by row ('slot') for the analysis.
-first, last = (int(x) for x in TESTS['milan_rows'].split(':'))
-chunk = 126
-base = FINAL / 'tests' / 'milan'
-who_list = [(['--baseline'], 'always-active')]
-for (method, s), (algo, run) in runs.items():
-    who_list.append((['--models', run] + (['--sample-actions'] if algo == 'ppo' else []), f'{method}-seed{s}'))
-for who, name in who_list:
-    for a in range(first, last, chunk):
-        plan = ['--trace', TESTS['milan'], '--trace-rows', f'{a}:{min(a + chunk, last)}',
-                '--seed', TESTS['milan_seed'] + a]
-        jobs.append((evaluate(who, plan, base / f'{name}-rows{a:04d}'), base / f'{name}-rows{a:04d}'))
 run_jobs(jobs, 'phase 2 tests')
 
 

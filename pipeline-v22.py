@@ -13,7 +13,7 @@ Phases (each skips work that is already finished, so the chain can simply be sta
   2 validation  test every grid model at loads 0.3 / 0.5 / 1.0 on validation seeds (never used for testing)
   3 selection   apply the rule -> <grid>/selection.json and selection.txt
   4 final       train 5 methods x 5 seeds with the chosen settings
-  5 tests       every final model and Always ACTIVE: 150 test seeds at each of loads 0.3 / 0.5 / 1.0, and the Milan week
+  5 tests       every final model and Always ACTIVE: 150 test seeds at each of loads 0.3 / 0.5 / 1.0
   6 replay      Always ACTIVE on the training episodes of each seed (baseline line in the training graphs)
 
 Usage: .venv/bin/python pipeline-v22.py [--ts YYYYmmdd-HHMM] [--parallel 24] [--smoke] [--until <phase>]
@@ -47,8 +47,7 @@ EPISODES = 5 if args.smoke else 1000      # smoke: 640 steps, enough for one PPO
 GRID_SEEDS = [1013] if args.smoke else [1013, 2013]
 FINAL_SEEDS = [13] if args.smoke else [13, 10013, 20013, 30013, 40013]
 VALIDATION = dict(loads=[0.3, 0.5, 1.0], episodes=1 if args.smoke else 5, seed=97000)
-TESTS = dict(loads=[0.3, 0.5, 1.0], episodes=2 if args.smoke else 150, seed=91000,
-             milan='traces/milan-week.csv', milan_rows='0:3' if args.smoke else '0:1008', milan_seed=95000)
+TESTS = dict(loads=[0.3, 0.5, 1.0], episodes=2 if args.smoke else 150, seed=91000)
 METHODS = {'fed-ddqn': ('ddqn', True), 'ind-ddqn': ('ddqn', False), 'fed-ppo': ('ppo', True),
            'ind-ppo': ('ppo', False), 'fed-qlearning': ('qlearning', True)}
 
@@ -267,13 +266,6 @@ for load in TESTS['loads']:
     for (method, seed), run in final_runs.items():
         out = base / f'{method}-seed{seed}'
         test_jobs.append((eval_cmd(run, load, TESTS['episodes'], TESTS['seed'], out), out))
-milan = FINAL_DIR / 'tests' / 'milan'
-milan_cmd = ['--trace', TESTS['milan'], '--trace-rows', TESTS['milan_rows'], '--seed', TESTS['milan_seed']]
-test_jobs.append(([PY, 'evaluate.py', '--baseline', *milan_cmd, '--output', milan / 'always-active'],
-                  milan / 'always-active'))
-for (method, seed), run in final_runs.items():
-    out = milan / f'{method}-seed{seed}'
-    test_jobs.append(([PY, 'evaluate.py', '--models', run, *milan_cmd, '--output', out], out))
 run_jobs(test_jobs, 'phase 5 tests')
 if args.until == 'tests':
     sys.exit()

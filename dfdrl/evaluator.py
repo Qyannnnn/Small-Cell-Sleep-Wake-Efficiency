@@ -28,8 +28,8 @@ def fixed_load_plan(load, episodes, base_seed):
 
 
 def trace_plan(path, base_seed, n_sbs, rows=None):
-    """One episode per row of a test-set or Milan trace CSV: SBS i gets the load of column sbs<i> (the Milan week has
-    seven columns; the first n_sbs are used, as in every earlier Milan test)."""
+    """One episode per row of a load trace CSV: SBS i gets the load of column sbs<i> (a trace may have
+    more columns; the first n_sbs are used)."""
     with open(path) as f:
         table = list(csv.DictReader(f))
     if rows:
