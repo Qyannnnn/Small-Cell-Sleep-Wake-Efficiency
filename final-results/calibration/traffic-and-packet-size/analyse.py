@@ -9,7 +9,7 @@ import os
 import statistics as st
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OLD = os.path.join(HERE, '..', 'calibration-v22-10x5_20261124-1243', 'r56-aa-l0.5-s90000')
+OLD = os.path.join(HERE, '..', 'calibration-1200B', 'r56-aa-l0.5-s90000')   # earlier 1200-byte calibration (not shipped)
 COLS = ['episode', 'step', 'agent', 'delivered_packets', 'arrivals', 'drops', 'waiting', 'served_sinr_db', 'sinr_db']
 out = []
 

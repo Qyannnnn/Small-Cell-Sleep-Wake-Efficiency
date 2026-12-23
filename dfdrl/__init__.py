@@ -20,5 +20,5 @@ The package has one class per part of the framework, so each part can be read an
     trainer.py       Trainer                         training loop, FedAvg, checkpoints, crash-safe resume
     evaluator.py     Evaluator                       testing of trained models and of the baseline
 
-Command-line entry points (project folder): train.py, evaluate.py, pipeline-v22.py.
+Command-line entry points (project folder): train.py (training), test.py (testing), run_experiment.py (both).
 """

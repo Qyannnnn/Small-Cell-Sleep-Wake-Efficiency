@@ -1,9 +1,9 @@
-# Summarise the v22 calibration (run.sh): 10 users on every SBS.
+# Summarise the calibration (run.sh): 10 users on every SBS.
 # Per run folder: episodes.csv (one row per SBS per episode) and steps.csv (one row per SBS per 1 ms step).
 #   drop %          = dropped / (delivered + dropped) over all SBSs and episodes
 #   network SINR    = mean served SINR over served users (sum served_sinr_db * served_ues / sum served_ues, per step),
 #                     then averaged over steps; SINR classes: excellent >= 20, good 13-20, fair 0-13, poor < 0 dB
-#   R_ref           = mean delivered SBS throughput (Mbps) in the saturated runs (same method as r-ref-v21)
+#   R_ref           = mean delivered SBS throughput (Mbps) in the saturated runs (saturated SBS throughput)
 #   state scales    = p1 / p5 / p50 / p95 / p99 of the per-SBS state SINR (dB) and p99 of arrivals per step at load 1
 # Usage: python3 summary.py [prefix]   (round 1: no prefix -> summary.txt; round 2: r48- -> summary-r48.txt)
 import csv

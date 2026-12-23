@@ -1,17 +1,19 @@
 """Test trained models (or the Always ACTIVE baseline) on a list of test episodes.
 
 Examples:
-  # 150 test seeds at load 0.5 for the five agents saved in a training folder
-  .venv/bin/python evaluate.py --models results/x/fed-ddqn-seed13 --load 0.5 --episodes 150 --seed 91000 --output ...
+  # the 150 test seeds at load 0.3 for the five agents of one training run (PPO: add --sample-actions)
+  .venv/bin/python test.py --models results/final/training/fed-ddqn-seed13 --load 0.3 --episodes 150 --seed 91000 \
+      --output results/final/tests/fed-ddqn-seed13
   # the same episodes with every SBS always ACTIVE
-  .venv/bin/python evaluate.py --baseline --load 0.5 --episodes 150 --seed 91000 --output ...
-  # one episode per row of a load trace (per-SBS loads from the trace), e.g. Always ACTIVE on the training episodes
-  .venv/bin/python evaluate.py --baseline --trace results/x/replay/training-episodes-seed13.csv --seed 13 --output ...
+  .venv/bin/python test.py --baseline --load 0.3 --episodes 150 --seed 91000 --output results/final/tests/always-active
+  # the final models in final-results/
+  .venv/bin/python test.py --models final-results/models/fed-ppo-seed13 --sample-actions --load 0.3 --episodes 150 \
+      --seed 91000 --output results/check/fed-ppo-seed13
 """
 import argparse
 from pathlib import Path
 
-from dfdrl.config import NETWORKS, REWARD_WEIGHTS
+from dfdrl.config import NETWORK, REWARD_WEIGHTS
 from dfdrl.evaluator import Evaluator, baseline_agents, fixed_load_plan, load_trained_agents, trace_plan
 
 HERE = Path(__file__).resolve().parent
@@ -23,7 +25,6 @@ HERE = Path(__file__).resolve().parent
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--network', choices=sorted(NETWORKS), default='v22')
     who = ap.add_mutually_exclusive_group(required=True)
     who.add_argument('--models', type=Path, help='Training folder with agent-<i>.pt')
     who.add_argument('--baseline', action='store_true', help='Always ACTIVE on every SBS')
@@ -44,7 +45,7 @@ def main():
     if (args.load is None) == (args.trace is None):
         ap.error('give exactly one of --load and --trace')
 
-    network = NETWORKS[args.network]
+    network = NETWORK
     changes = {k: type(getattr(network, k))(v) for k, v in (p.split('=', 1) for p in args.set)}
     if args.steps:
         changes['steps'] = args.steps

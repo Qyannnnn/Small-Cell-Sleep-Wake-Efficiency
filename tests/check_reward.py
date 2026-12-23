@@ -1,11 +1,10 @@
-"""Check the v22 QoS penalty in dfdrl/reward.py (25 Nov 2026), without the simulator:
-1. penalty 0 (v21): the reward equals the old real_reward.py reward exactly, step by step;
-2. penalty 400: no penalty while the SBS's last-50-step drop rate is <= 5% or the window has < 20 packets; -400 in
-   every step while it is above 5%; the window forgets old steps and resets at a new episode.
+"""Check the reward of dfdrl/reward.py without the simulator:
+1. with the QoS penalty off (as in the final runs) it equals the separate reference reward, step by step;
+2. the optional QoS penalty (not used in the final runs) works as described in dfdrl/reward.py.
 Usage: PYTHONPATH=. .venv/bin/python tests/check_reward.py"""
 import numpy as np
 
-import real_reward
+from tests import reference_reward
 from dfdrl.reward import RewardFunction
 
 W, RREF = (1, 2, 3, 2, 0.2), 19.3
@@ -16,15 +15,15 @@ def metrics(delivered, drops):
     return dict(delivered_packets=delivered, drops=drops)
 
 
-# ---- 1. penalty off = old reward ----
+# ---- 1. penalty off = reference reward ----
 
 off = RewardFunction(W, RREF, qos_penalty=0)
 for _ in range(500):
     terms = rng.random(5)
     m = metrics(int(rng.integers(0, 6)), int(rng.integers(0, 3)))
-    old = sum(real_reward.reward_parts('real', terms, m, W, RREF))
+    old = sum(reference_reward.reward_parts(terms, m, W, RREF))
     assert off(terms, m, 0) == old
-print('penalty 0 == old reward on 500 random steps: True')
+print('penalty 0 == reference reward on 500 random steps: True')
 
 
 # ---- 2. penalty on ----

@@ -1,3 +1,4 @@
+// packet_diagnostics.h: optional per-packet logs for checking the simulator (off in the final runs).
 #ifndef FYP_NR_PACKET_DIAGNOSTICS_H
 #define FYP_NR_PACKET_DIAGNOSTICS_H
 #include "ns3/nr-module.h"

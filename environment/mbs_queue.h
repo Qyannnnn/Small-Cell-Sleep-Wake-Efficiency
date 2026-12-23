@@ -1,3 +1,4 @@
+// mbs_queue.h: the MBS offloading queue (packets of sleeping SBSs that the MBS serves, with a queue limit).
 #ifndef FYP_MBS_ADMISSION_QUEUE_H
 #define FYP_MBS_ADMISSION_QUEUE_H
 #include <deque>

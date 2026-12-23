@@ -1,22 +1,13 @@
-"""The final experiment (v22) as one crash-safe chain: grid search -> selection -> final training -> tests.
+"""Hyperparameter grid search: grid -> validation -> selection, the same for every algorithm (fair comparison).
 
-Every agent is treated the same way (fair comparison):
-  * same network (dfdrl/config.py V22), same reward weights, same training length (1,000 episodes), same training
-    loads U(0.1, 1.0), same FedAvg interval (2,000 steps), same seeds;
-  * the same grid budget: 8 hyperparameter settings x 2 seeds for each of DDQN, PPO and Q-learning (GRID below);
+  * the same grid budget: 3 hyperparameters x 2 values = 8 settings for each of DDQN, PPO and Q-learning (GRID),
+    each trained (federated) with 2 seeds for 1,000 episodes;
+  * every grid model is validated at loads 0.3 / 0.5 / 1.0 on validation seeds that are never used for testing;
   * the same selection rule, written before the runs (select_setting): a setting must have converged and be
-    feasible, then the highest validation reward wins;
-  * the same tested model: the model at the end of training (episode 1,000) for every agent; no checkpoint picking.
+    feasible (drop <= 4%), then the highest validation reward wins.
+Output: results/grid_<time>/selection.txt and selection.json. The final settings are in run_experiment.py.
 
-Phases (each skips work that is already finished, so the chain can simply be started again after a crash):
-  1 grid        train every grid setting (federated, 2 seeds)
-  2 validation  test every grid model at loads 0.3 / 0.5 / 1.0 on validation seeds (never used for testing)
-  3 selection   apply the rule -> <grid>/selection.json and selection.txt
-  4 final       train 5 methods x 5 seeds with the chosen settings
-  5 tests       every final model and Always ACTIVE: 150 test seeds at each of loads 0.3 / 0.5 / 1.0
-  6 replay      Always ACTIVE on the training episodes of each seed (baseline line in the training graphs)
-
-Usage: .venv/bin/python pipeline-v22.py [--ts YYYYmmdd-HHMM] [--parallel 24] [--smoke] [--until <phase>]
+Usage: .venv/bin/python grid_search.py [--ts YYYYmmdd-HHMM] [--parallel 24] [--smoke] [--until grid|validation]
 """
 import argparse
 import csv
@@ -37,24 +28,20 @@ ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDe
 ap.add_argument('--ts', default=time.strftime('%Y%m%d-%H%M'), help='Timestamp of the run folders (reuse to continue)')
 ap.add_argument('--parallel', type=int, default=24)
 ap.add_argument('--smoke', action='store_true', help='Pipeline test: 1 setting per agent, 1 seed, 3 episodes')
-ap.add_argument('--until', default='replay', choices=['grid', 'validation', 'selection', 'final', 'tests', 'replay'])
+ap.add_argument('--until', default='selection', choices=['grid', 'validation', 'selection'])
 args = ap.parse_args()
 
 
-# ---- the experiment design (fixed before any run) ----
+# =====================================================================================================================
+# 1. Settings of the grid (fixed before any run)
+# =====================================================================================================================
 
 EPISODES = 5 if args.smoke else 1000      # smoke: 640 steps, enough for one PPO update (rollout 500)
 GRID_SEEDS = [1013] if args.smoke else [1013, 2013]
-FINAL_SEEDS = [13] if args.smoke else [13, 10013, 20013, 30013, 40013]
 VALIDATION = dict(loads=[0.3, 0.5, 1.0], episodes=1 if args.smoke else 5, seed=97000)
-TESTS = dict(loads=[0.3, 0.5, 1.0], episodes=2 if args.smoke else 150, seed=91000)
-METHODS = {'fed-ddqn': ('ddqn', True), 'ind-ddqn': ('ddqn', False), 'fed-ppo': ('ppo', True),
-           'ind-ppo': ('ppo', False), 'fed-qlearning': ('qlearning', True)}
 
-# Three hyperparameters x two values per agent = 8 settings each (same budget for every agent). Values around the v21
-# choices (grid-v21q2 and pilot-q-converge); the third dimension of every agent controls how fast learning settles.
-# (24 Nov 15:20 the grid was briefly cut to 4 settings; the user chose to keep the learning rate / start value in the
-# grid, so the full 8 were restored at ~15:35 and the stopped runs resumed from their save points.)
+# Three hyperparameters x two values per agent = 8 settings each (same budget for every agent); the third
+# dimension of every agent controls how fast learning settles.
 GRID = {
     'ddqn': dict(learning_rate=[2.5e-4, 5e-4], epsilon_horizon=[40000, 80000], n_step=[8, 16]),
     'ppo': dict(learning_rate=[3e-4, 1e-3], entropy_coef=[0.003, 0.01], lr_final_fraction=[1.0, 0.1]),
@@ -70,26 +57,25 @@ SHORT = dict(learning_rate='lr', epsilon_horizon='eps', n_step='n', entropy_coef
 
 # Selection rule (written before the runs):
 #   converged : over the last 150 training episodes the mean training reward changes by at most 37 points per
-#               100 episodes (the v21 rule), for the mean of the seeds and for every seed;
+#               100 episodes, for the mean of the seeds and for every seed;
 #   feasible  : mean validation drop <= 4% at every validation load (a 1-point margin under the 5% QoS limit);
 #   choice    : the highest mean validation reward among converged and feasible settings; if none, among the
 #               feasible ones; if none, the lowest worst-load drop.
 CONVERGENCE = dict(window=150, max_slope_per_100=37.0)
 DROP_LIMIT = 4.0
 
-GRID_DIR = HERE / 'results' / f'grid-v22{"-smoke" if args.smoke else ""}_{args.ts}'
-FINAL_DIR = HERE / 'results' / f'final-v22{"-smoke" if args.smoke else ""}_{args.ts}'
-PIPE = HERE / 'results' / f'pipeline-v22{"-smoke" if args.smoke else ""}_{args.ts}'
-for d in (GRID_DIR, FINAL_DIR, PIPE):
-    d.mkdir(parents=True, exist_ok=True)
+GRID_DIR = HERE / 'results' / f'grid{"-smoke" if args.smoke else ""}_{args.ts}'
+GRID_DIR.mkdir(parents=True, exist_ok=True)
 
 
-# ---- helpers: logging, finished-run check, parallel job runner ----
+# =====================================================================================================================
+# 2. Running many runs in parallel (crash-safe)
+# =====================================================================================================================
 
 def say(msg):
     line = f'[{time.strftime("%m-%d %H:%M:%S")}] {msg}'
     print(line, flush=True)
-    with open(PIPE / 'chain.log', 'a') as f:
+    with open(GRID_DIR / 'grid.log', 'a') as f:
         f.write(line + '\n')
 
 
@@ -142,7 +128,9 @@ def settings(algo):
         yield name, {**FIXED[algo], **chosen}, horizon
 
 
-# ---- phase 1: grid ----
+# =====================================================================================================================
+# 3. Phase 1: train every grid setting
+# =====================================================================================================================
 
 grid_jobs, grid_runs = [], {}
 for algo in GRID:
@@ -159,11 +147,13 @@ if args.until == 'grid':
     sys.exit()
 
 
-# ---- phase 2: validation of every grid model ----
+# =====================================================================================================================
+# 4. Phase 2: validate every grid model
+# =====================================================================================================================
 
 def eval_cmd(models, load, episodes, seed, out, baseline=False):
     who = ['--baseline'] if baseline else ['--models', models]
-    return [PY, 'evaluate.py', *who, '--load', load, '--episodes', episodes, '--seed', seed, '--output', out]
+    return [PY, 'test.py', *who, '--load', load, '--episodes', episodes, '--seed', seed, '--output', out]
 
 
 val_jobs = [(eval_cmd(run, load, VALIDATION['episodes'], VALIDATION['seed'], run.parent / 'validation' / f'{run.name}-l{load}'),
@@ -174,7 +164,9 @@ if args.until == 'validation':
     sys.exit()
 
 
-# ---- phase 3: selection ----
+# =====================================================================================================================
+# 5. Phase 3: choose one setting per algorithm
+# =====================================================================================================================
 
 def episode_table(run):
     """Per episode: mean reward over the five SBSs and network drop % (episodes.csv, one row per SBS)."""
@@ -234,59 +226,3 @@ for algo in GRID:
 (GRID_DIR / 'selection.json').write_text(json.dumps(selection, indent=2, default=str))
 (GRID_DIR / 'selection.txt').write_text('\n'.join(lines) + '\n')
 say('phase 3 selection: ' + '; '.join(f'{a} {b["name"]} ({b["rule"]})' for a, b in selection.items()))
-if args.until == 'selection':
-    sys.exit()
-
-
-# ---- phase 4: final training, 5 methods x 5 seeds ----
-
-final_runs = {}
-final_jobs = []
-for method, (algo, federated) in METHODS.items():
-    best = selection[algo]
-    for seed in FINAL_SEEDS:
-        out = FINAL_DIR / 'training' / f'{method}-seed{seed}'
-        final_runs[(method, seed)] = out
-        final_jobs.append((train_cmd(algo, federated, seed, best['hyper'], best['epsilon_horizon'], out), out))
-(FINAL_DIR / 'experiment.json').write_text(json.dumps(dict(methods=METHODS, seeds=FINAL_SEEDS, episodes=EPISODES,
-                                                          selection=selection, tests=TESTS, grid=str(GRID_DIR)),
-                                                     indent=2, default=str))
-run_jobs(final_jobs, 'phase 4 final training')
-if args.until == 'final':
-    sys.exit()
-
-
-# ---- phase 5: tests (same test episodes for every model and for Always ACTIVE) ----
-
-test_jobs = []
-for load in TESTS['loads']:
-    base = FINAL_DIR / 'tests' / f'load{load}'
-    test_jobs.append((eval_cmd(None, load, TESTS['episodes'], TESTS['seed'], base / 'always-active', baseline=True),
-                      base / 'always-active'))
-    for (method, seed), run in final_runs.items():
-        out = base / f'{method}-seed{seed}'
-        test_jobs.append((eval_cmd(run, load, TESTS['episodes'], TESTS['seed'], out), out))
-run_jobs(test_jobs, 'phase 5 tests')
-if args.until == 'tests':
-    sys.exit()
-
-
-# ---- phase 6: Always ACTIVE on the training episodes (same seed -> same episode loads for every method) ----
-
-replay_jobs = []
-for seed in FINAL_SEEDS:
-    run = final_runs[('fed-ddqn', seed)]
-    trace = FINAL_DIR / 'replay' / f'training-episodes-seed{seed}.csv'
-    trace.parent.mkdir(parents=True, exist_ok=True)
-    loads = {}
-    for r in csv.DictReader(open(run / 'episodes.csv')):
-        loads[int(r['episode'])] = r['load']
-    with open(trace, 'w', newline='') as f:
-        w = csv.writer(f)
-        w.writerow(['slot', 'time', 'mean_load'] + [f'sbs{i}' for i in range(5)])
-        for e in sorted(loads):
-            w.writerow([e, f'training episode {e}', loads[e]] + [loads[e]] * 5)
-    out = FINAL_DIR / 'replay' / f'always-active-seed{seed}'
-    replay_jobs.append(([PY, 'evaluate.py', '--baseline', '--trace', trace, '--seed', seed, '--output', out], out))
-run_jobs(replay_jobs, 'phase 6 replay')
-say('all phases done')

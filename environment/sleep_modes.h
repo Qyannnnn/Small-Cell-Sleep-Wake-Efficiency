@@ -1,21 +1,13 @@
-/*
- * asm-env-v2.h
- * FYP: Energy-Efficient Sleep-Wake Scheduling for Small Cell Base Stations.
- *
- * Current scope: logical environment with per-SBS FIFO queues, sticky
- * MBS offload queues, packet ownership, sleep/wake FSM, and temporary
- * capacity-based delivery / placeholder SINR.
- *
- * The DDQN, FedAvg, ns3-gym bridge, and real 5G-LENA radio measurements
- * are integrated separately; this header does not implement them.
- * Defaults (2 SBS x 2 UE) are for smoke testing; final study uses 7 x 20.
- */
+// sleep_modes.h: the advanced sleep modes of one SBS (ACTIVE, SM1, SM2, SM3).
+// SmallCell = one SBS: its mode, power in each mode, deactivation / minimum sleep / wake-up times and the action mask.
+// MacroCell = the MBS that serves the users of a sleeping SBS. AsmEnvironment = all cells together.
+// Used by training_controller.h; the radio itself (SINR, delivery) comes from 5G-LENA.
 
 #ifndef ASM_ENV_H
 #define ASM_ENV_H
 
 #include "ns3/core-module.h"
-#include "methodology-formulas.h"
+#include "formulas.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>

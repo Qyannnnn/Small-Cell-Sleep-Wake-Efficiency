@@ -1,7 +1,6 @@
 #ifndef FYP_METHODOLOGY_FORMULAS_H
 #define FYP_METHODOLOGY_FORMULAS_H
-// State and reward equations from "CP2 proposal.docx", section 3.4.1 (state)
-// and section 3.4.4 / Table 5 (reward). Shared by the logical and NR backends.
+// formulas.h: the state and reward equations (report Chapter 3), shared by the simulator and the C++ test.
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>

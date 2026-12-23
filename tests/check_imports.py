@@ -2,7 +2,7 @@
 import numpy as np
 
 from dfdrl.agents import make_agent
-from dfdrl.config import V21, V22
+from dfdrl.config import NETWORK
 import dfdrl.evaluator  # noqa: F401
 import dfdrl.trainer  # noqa: F401
 
@@ -14,5 +14,5 @@ for algo in ('ddqn', 'ppo', 'qlearning'):
     act = a.select_action(state, mask)
     assert act in range(4)
     print(algo, 'ok, action', act)
-print('v21 flags:', ' '.join(V21.simulator_flags(13, 0.5)[:6]), '...')
-print('v22 flags:', ' '.join(V22.simulator_flags(13, 0.5)))
+print('network flags:', ' '.join(NETWORK.simulator_flags(13, 0.5)))
+print('OK')

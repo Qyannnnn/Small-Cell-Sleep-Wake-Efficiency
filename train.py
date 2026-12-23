@@ -12,7 +12,7 @@ import argparse
 import ast
 from pathlib import Path
 
-from dfdrl.config import NETWORKS, TrainConfig
+from dfdrl.config import NETWORK, TrainConfig
 from dfdrl.trainer import Trainer
 
 HERE = Path(__file__).resolve().parent
@@ -40,7 +40,6 @@ def parse_hyper(pairs):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--network', choices=sorted(NETWORKS), default='v22')
     ap.add_argument('--algo', choices=['ddqn', 'ppo', 'qlearning'], required=True)
     ap.add_argument('--independent', action='store_true', help='No FedAvg: every agent learns only from its own SBS')
     ap.add_argument('--seed', type=int, default=13)
@@ -60,7 +59,7 @@ def main():
     ap.add_argument('--max-wall-seconds', type=float, default=None)
     args = ap.parse_args()
 
-    network = NETWORKS[args.network]
+    network = NETWORK
     if args.steps:
         network = type(network)(**{**network.__dict__, 'steps': args.steps})
     train = TrainConfig(algo=args.algo, federated=not args.independent, seed=args.seed, episodes=args.episodes,

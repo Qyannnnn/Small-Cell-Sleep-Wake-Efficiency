@@ -1,4 +1,4 @@
-MBS offload capacity check on the FINAL network (v22: 1 MBS, 5 SBSs, 10 UEs per SBS, 1500-byte packets), 14 Dec 2026.
+MBS offload capacity check on the final network (1 MBS, 5 SBSs, 10 UEs per SBS, 1500-byte packets), 14 Dec 2026.
 All SBSs asleep (SM3) so every packet must go to the MBS. Drop % = dropped / (dropped + delivered) over all SBSs,
 3 episodes x 128 steps per seed; seeds 90000 91000 92000 93000 95000. Script: run.sh. Final design: capacity 2.
 

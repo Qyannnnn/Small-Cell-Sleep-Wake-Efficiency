@@ -12,7 +12,7 @@ NS3_ROOT = PROJECT.parents[1]                          # ns-3.40
 # =====================================================================================================================
 # 1. NETWORK - the simulated 5G network (report Section 3.3)
 # =====================================================================================================================
-# NetworkConfig turns these values into the command-line flags of the ns-3 program (fyp-nr-train).
+# NetworkConfig turns these values into the command-line flags of the ns-3 program (environment/main.cc).
 # Only values that differ from the simulator's own defaults are passed.
 
 @dataclass(frozen=True)
@@ -63,18 +63,13 @@ class NetworkConfig:
         return flags
 
 
-# v21: an earlier network version, kept only for the import check (tests/check_imports.py).
-V21 = NetworkConfig(name='v21', ue_positions='layouts/v21-ue-positions-50m.csv', ue_traffic_ref=40, r_ref_mbps=26)
-
-# v22: the final network - 1 MBS, 5 SBSs, 10 indoor users per SBS, 1500-byte packets [29].
+# The final network: 1 MBS, 5 SBSs, 10 indoor users per SBS, 1500-byte packets [29].
 # Calibrated values (Appendix A, final-results/calibration/):
 #   ue_traffic_ref 75 : each user requests about 1 Mbit/s at load 1.0 (R_min = 1 Mbit/s [2])
 #   traffic_ref 4     : 99% of steps have at most 4 new packets per SBS at load 1.0
 #   r_ref_mbps 18.4   : saturated SBS throughput (mean of 5 seeds)
-V22 = NetworkConfig(name='v22', ue_positions='layouts/v22-ue-positions-10x5.csv', ue_traffic_ref=75, traffic_ref=4,
-                    r_ref_mbps=18.4, packet_size_bytes=1500, qos_penalty=0.0)
-
-NETWORKS = {'v21': V21, 'v22': V22}
+NETWORK = NetworkConfig(name='final', ue_positions='layouts/ue_positions.csv', ue_traffic_ref=75, traffic_ref=4,
+                        r_ref_mbps=18.4, packet_size_bytes=1500, qos_penalty=0.0)
 
 
 # =====================================================================================================================

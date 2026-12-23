@@ -1,8 +1,8 @@
 #ifndef FYP_NR_TRAINING_CONTROLLER_H
 #define FYP_NR_TRAINING_CONTROLLER_H
-#include "asm-env-v2.h"
-#include "nr-packet-diagnostics.h"
-#include "mbs-admission-queue.h"
+#include "sleep_modes.h"
+#include "packet_diagnostics.h"
+#include "mbs_queue.h"
 #include "ns3/nr-module.h"
 #include "ns3/internet-module.h"
 #include "ns3/applications-module.h"
@@ -281,7 +281,7 @@ private:
  }
 public:
  // ====================================================================================================
- // 7. Setup called from fyp-nr-train.cc (traces, loads, sockets)
+ // 7. Setup called from main.cc (traces, loads, sockets)
  // ====================================================================================================
  void SetDiagnosticUngatedSleep(bool ungated) {enforceDataGate=!ungated;}
  void ConfigureService(bool enabled,uint32_t capacity,uint32_t budget) {

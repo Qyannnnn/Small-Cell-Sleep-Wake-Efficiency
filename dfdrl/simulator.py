@@ -1,6 +1,6 @@
 """The ns-3 5G network, used as the RL environment.
 
-One episode is one run of the ns-3 program fyp-nr-train. Every 1 ms step the simulator prints one line
+One episode is one run of the ns-3 program network-simulation (environment/main.cc). Every 1 ms step the simulator prints one line
 '@FYP {json}' with, for every SBS, its state, action mask, the five reward terms and its metrics; Python answers with
 one action per SBS on stdin. Each observation is checked before use: states and reward terms lie in 0-1, and every
 generated packet is delivered, dropped or still waiting.
@@ -70,10 +70,10 @@ class Ns3Simulator:
 
     @staticmethod
     def binary():
-        path = NS3_ROOT / 'build/scratch/fyp-gym-bridge/ns3.40-fyp-nr-train-optimized'
+        path = NS3_ROOT / 'build/scratch/fyp-gym-bridge/ns3.40-network-simulation-optimized'
         if path.exists():
             return path
-        matches = list(path.parent.glob('ns3.40-fyp-nr-train-*'))
+        matches = list(path.parent.glob('ns3.40-network-simulation-*'))
         if len(matches) != 1:
             raise FileNotFoundError(path)
         return matches[0]

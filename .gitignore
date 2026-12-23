@@ -1,69 +1,29 @@
-# Python generated files and environments
+# Python
 __pycache__/
 *.py[cod]
 .venv/
 venv/
 
-# Windows download metadata
-*:Zone.Identifier
-
-# Build and temporary files
+# Build files
 build/
 cmake-build-*/
+cmake-cache/
 *.o
 *.so
-*.log
 
-# Local editor files
-.vscode/
-.idea/
-
-# Generated experiment outputs
+# Experiment outputs (the shareable results are in final-results/)
 results/
-outputs/
-checkpoints/
-*.pth
+*.log
+*.tmp
 *.pt
+*.pth
 *.pkl
 
-# Additional development artifacts and private material
-cmake-cache/
-*.pcap
-*.pcapng
-*.tmp
+# Editor, system and private files
+.vscode/
+.idea/
+*:Zone.Identifier
 .env
 .env.*
 *.pem
 *.key
-CP2_methodology_reference.docx
-**/source-before/
-# Dated experiments are staged by an explicit reviewed allowlist.
-overnight/**
-!overnight/*/
-!overnight/*/REPORT.md
-!overnight/*/OFFLOADING_DESIGN.md
-!overnight/*/run.py
-!overnight/*/run-experiments.py
-!overnight/*/analyze.py
-!overnight/*/cp2-source-excerpts.txt
-!overnight/sleep-service-20261012/summary.csv
-!overnight/sleep-service-20261012/phases.csv
-!overnight/sleep-service-20261012/packet-evidence.json
-
-# Python environment and caches
-.venv/
-__pycache__/
-*.pyc
-
-# Temporary outputs
-*.log
-*.tmp
-
-# Large training outputs and checkpoints
-overnight/
-*.pt
-*.pth
-
-# Keep timestamped research evidence
-!evidence/
-unused-code_*.zip

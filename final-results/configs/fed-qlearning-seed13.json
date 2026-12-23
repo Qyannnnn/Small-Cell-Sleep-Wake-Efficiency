@@ -1,8 +1,8 @@
 {
   "network": {
-    "name": "v22",
+    "name": "final",
     "sbs": 5,
-    "ue_positions": "layouts/v22-ue-positions-10x5.csv",
+    "ue_positions": "layouts/ue_positions.csv",
     "ue_traffic_ref": 75,
     "antenna_side": 1,
     "indoor_share": 1.0,
@@ -65,6 +65,6 @@
   },
   "algo": "qlearning",
   "seed": 13,
-  "output": "results/final-v22b_20261125-1338/training-q-fix/fed-qlearning-seed13",
+  "output": "results/final/training/fed-qlearning-seed13",
   "torch_version": "2.14.1+cu130"
 }

@@ -1,20 +1,20 @@
-# Calibration for 1500-byte packets (25 Nov 2026, user; [29] Razzac 2023 "Packet size 1500 bytes"), 50-user v22 network.
+# Calibration for 1500-byte packets (25 Nov 2026, user; [29] Razzac 2023 "Packet size 1500 bytes"), 50-user final network.
 # The packet RATE per user is cut by 1500/1200 so each user still requests ~1.05 Mbit/s at load 1.0
-# (traffic reference 56 x 1.25 = 70; [2] R_min = 1 Mbit/s). Runs use the new code (evaluate.py --baseline) and the
+# (traffic reference 56 x 1.25 = 70; [2] R_min = 1 Mbit/s). Runs use test.py --baseline and the
 # rebuilt simulator (packetSizeBytes option, 25 Nov 13:32).
-#   repro-*  : 1200 B, the exact flags of calibration-v22-10x5 r56-aa-l0.5-s90000 -> must give the same packets
+#   repro-*  : 1200 B, the exact flags of the earlier 1200-byte calibration run r56-aa-l0.5-s90000 -> must give the same packets
 #              (proves the rebuilt simulator and new code reproduce the old network)
 #   aa-*     : Always ACTIVE drop / SINR at load 1.0 on 5 seeds and load 0.5 (pass: < 3% at load 1.0 on every seed)
 #   asleep-* : every SBS in SM3 at loads 0.3 / 0.5
 #   sat-*    : R_ref = saturated SBS throughput (overload, same method as before) and x2 overload check
 cd ~/ns-allinone-3.40/ns-3.40/scratch/fyp-gym-bridge
-OUT=results/calibration-v22-1500B_20261125-1340
+OUT=results/calibration/traffic-and-packet-size
 PY=.venv/bin/python
 B1500="packet_size_bytes=1500 ue_traffic_ref=70"
 
 run() {  # name action load seed episodes set...
   name=$1; act=$2; load=$3; seed=$4; eps=$5; shift 5
-  $PY evaluate.py --network v22 --baseline --fixed-action $act --load $load --episodes $eps --seed $seed \
+  $PY test.py --baseline --fixed-action $act --load $load --episodes $eps --seed $seed \
     --set "$@" --output $OUT/$name-l$load-s$seed > $OUT/$name-l$load-s$seed.stdout 2>&1 &
 }
 

@@ -25,22 +25,25 @@
         "batch_size": 64,
         "rollout_length": 500,
         "epochs": 4,
-        "entropy_coef": 0.01,
         "hidden": [
           64,
           64
         ],
-        "lr_final_fraction": 0.1
+        "lr_final_fraction": 0.1,
+        "value_norm": true,
+        "gae_lambda": 0.95,
+        "target_kl": 0,
+        "entropy_coef": 0.01
       }
     ],
     "qlearning": [
       10000,
       {
-        "learning_rate": 0.05,
+        "learning_rate": 0.02,
         "gamma": 0.99,
         "alpha_power": 0.7,
         "q_init": 40.0,
-        "n_step": 1,
+        "n_step": 8,
         "lr_final_fraction": 0.1
       }
     ]
@@ -58,10 +61,6 @@
       "ppo",
       true
     ],
-    "ind-ppo": [
-      "ppo",
-      false
-    ],
     "fed-qlearning": [
       "qlearning",
       true
@@ -75,7 +74,7 @@
     40013
   ],
   "episodes": 1000,
-  "train": [
+  "common": [
     "--load-low",
     "0.3",
     "--load-high",
@@ -89,16 +88,9 @@
     "--checkpoint-every",
     "50"
   ],
-  "tests": {
-    "loads": [
-      "0.3",
-      "0.5",
-      "1.0"
-    ],
+  "test": {
+    "load": "0.3",
     "episodes": 150,
-    "seed": 91000,
-    "milan": "traces/milan-week.csv",
-    "milan_rows": "0:1008",
-    "milan_seed": 95000
+    "seed": 91000
   }
 }
