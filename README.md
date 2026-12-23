@@ -1,109 +1,140 @@
-# DF-DRL-ASM: Energy-Efficient SBS Sleep/Wake Scheduling with Federated Deep RL
+# DF-DRL-ASM: Energy-Efficient Sleep-Wake Scheduling for Small Cell Base Stations Using Federated Deep RL
 
-Final-year project code (CP2). Seven small base stations (SBSs) under one macro base station (MBS) each run a
-reinforcement-learning agent that picks Active or one of three advanced sleep modes (SM1–SM3) every 1 ms.
-The agents share model parameters by federated averaging (FedAvg), coordinated by the MBS. The same framework
-is run with three agents: Double DQN (DDQN, proposed), PPO and tabular Q-learning. They are compared with
-independent (non-federated) DDQN and an always-Active baseline. Testing uses synthetic loads and real Milan traffic.
+Final-year project code (CP2, BCS, Sunway University). In a two-tier 5G network, one always-active macro base
+station (MBS) covers five small cell base stations (SBSs), each serving 10 indoor users. Every SBS has its own
+reinforcement-learning agent that chooses, every 1 ms, between the Active mode and three advanced sleep modes
+(SM1-SM3). The agents share what they learn by federated averaging (FedAvg) every 2,000 steps. The study compares
+federated against independent DDQN, then three federated algorithms (DDQN, PPO, Tabular Q-learning), against an
+Always ACTIVE baseline.
+
+The branch `cp2/final-submission` holds the code and settings that produced the results in the final report.
 
 ## How it works
 
 ```
-ns-3.40 + 5G-LENA (C++)                              Python
-fyp-nr-train  --@FYP {json} per SBS per 1 ms--->   train-ddqn-mbs-experiment.py
-  NR network, 1 MBS + 7 SBS, 2 UEs each             7 agents (ddqn-agent.py / rl-agents.py)
-  CP2 state (10 inputs), action mask, reward        FedAvg every 1000 steps
-  ASM energy/timing model, MBS offloading   <--action per SBS---
+ns-3.40 + 5G-LENA v2.6 (C++)                              Python (dfdrl/)
+fyp-nr-train: 1 MBS + 5 SBS x 10 UEs     --state, mask,   one agent per SBS: DDQN / PPO / Tabular Q-learning
+  per SBS each 1 ms: state (10 inputs),     reward -->    FedAvg every 2,000 steps (federated) or none
+  action mask, reward terms, ASM power   <--action--      (independent); train.py / evaluate.py
+  and timing model, MBS offloading
 ```
 
-- **State, mask and reward** follow the CP2 proposal (`methodology-formulas.h`, `asm-env-v2.h`), with reward
-  weights w_E, w_R, w_L, w_D, w_C = 1, 1, 3, 1, 0.2.
-- **Sleep** stops downlink scheduling in the NR MAC scheduler (`patches/0003-nr-sleep-dl-scheduling-gate.patch`).
-  Packets that wait longer than 50 ms are dropped, and traffic of a sleeping SBS is offloaded to the MBS.
-- **Traffic**: Poisson arrivals of 1200-byte packets. Training uses a load drawn from U(0.3, 2.0) per episode.
-  The Milan test sets a per-SBS load from the Telecom Italia trace (`--sbsLoads`).
+The two programs exchange one line per step through a standard input/output pipe.
 
-## Files
-
-| File | Purpose |
+| Part | Files |
 | --- | --- |
-| `fyp-nr-train.cc`, `nr-training-controller.h`, `asm-env-v2.h`, `methodology-formulas.h`, `mbs-admission-queue.h` | ns-3 simulator side: network, ASM model, CP2 state/reward/mask |
-| `train-ddqn-mbs-experiment.py` | Trainer for all agents (`--algo ddqn\|ppo\|qlearning`), FedAvg (`--fedavg-interval`, 0 = independent) |
-| `ddqn-agent.py`, `rl-agents.py` | DDQN agent; PPO and tabular Q-learning agents |
-| `evaluate-ddqn.py`, `run-all-active-baseline.py` | Greedy evaluation of a trained run; always-Active baseline (synthetic loads or `--trace`) |
-| `grid-search.py` | One grid search for all agents; presets `v4`, `v5`, `v6ppo`, `v9` record every grid that was run; `--only w_loss=3` ranks one shared reward for every agent |
-| `run-final-experiment.py` | Train methods × seeds, evaluate, verify, plot, comparison tables, all in one results folder |
-| `code_version.py` | Writes the git commit, uncommitted diff (`code_version.txt`) and a copy of the source code (`source-code_<commit>.tar.gz`) into every results folder |
-| `run-training-baseline.py`, `plot-episode-metrics.py` | Always-Active replay of the training episodes; training graphs against episode (each reward term, drop, energy efficiency, SINR) |
-| `run-test-seeds.py` | Tests every trained model on N test seeds (new random traffic each), graphs against test seed index |
-| `pareto-frontier.py` | Pareto frontier of energy saving against packet drop and delay over all trained grid models |
-| `prepare-milan.py` | Milan raw files to per-SBS load traces (`traces/milan-loads.csv`, `traces/milan-week.csv`) |
-| `verify-evidence.py` | Recomputes every logged state value and reward term from raw simulator output |
-| `plot-results.py`, `make-comparison-table.py` | Graphs 01–17b and comparison tables of a final run |
-| `tests/` | Formula, environment and agent tests |
-| `patches/` | Changes to ns-3 / 5G-LENA outside this folder |
+| Network, sleep modes, state, mask, reward | `fyp-nr-train.cc`, `nr-training-controller.h`, `asm-env-v2.h`, `methodology-formulas.h`, `mbs-admission-queue.h` |
+| Agents and training | `dfdrl/` (`agents/ddqn.py`, `agents/ppo.py`, `agents/qlearning.py`, `federated.py`, `trainer.py`, `config.py`), `train.py` |
+| Testing | `evaluate.py` (trained models or `--baseline` = Always ACTIVE) |
+| Final experiment chain | `pipeline-v22b.py` (training, tests, Always ACTIVE replay of the training episodes) |
+| Network layout | `layouts/v22-ue-positions-10x5.csv` (made by `layouts/make-v22-layout.py`) |
+| Chapter 4 graphs and numbers | `plot-ch4-training.py` (Figures 4.1-4.6, Table 4.1), `plot-ch4-tests.py` (Figures 4.7-4.11, Tables 4.2-4.4) |
+| Shareable results | `final-results/` (made by `export-final-results.py`, see below) |
+| Changes to 5G-LENA | `patches/0005-nr-v2.6-final-applied.patch` (the downlink sleep gate and SINR trace, exactly as used) |
+| Checks | `tests/` |
+
+## Final settings (as in Chapter 3 of the report)
+
+- Network `v22` (`dfdrl/config.py`): MBS 43 dBm on its own 20 MHz carrier (3.6 GHz); SBSs 23 dBm on one shared 20 MHz
+  carrier (3.5 GHz), 100 m from the MBS; SISO; round-robin scheduler; 3GPP UMi with outdoor-to-indoor loss.
+- Traffic: Poisson arrivals of 1,500-byte packets; 50 ms packet lifetime; SBS buffer 100 packets; MBS offloading
+  rate 2 packets per ms with a queue limit of 20 packets.
+- Reward weights (energy, throughput, loss, delay, switching) = (1, 2, 3, 2, 0.2), R_ref = 18.4 Mbit/s.
+- Training: 1,000 episodes of 128 steps, load drawn from U(0.3, 2.0) per episode, seeds 13, 10013, 20013, 30013,
+  40013, FedAvg every 2,000 steps.
+- Testing: the final model of each run on 150 unseen test seeds (simulator seed 91000 + k) at load 0.3.
+- No external dataset is used: all traffic is generated by the simulator from the seeds above.
 
 ## Build
 
-Use ns-3.40 with the dependency revisions in `docs/DEPENDENCIES.md`, with this repository at
-`scratch/fyp-gym-bridge`. From the ns-3 root:
+ns-3.40 with 5G-LENA (`contrib/nr`) v2.6, and this repository at `scratch/fyp-gym-bridge`. From the ns-3 root:
 
 ```bash
-for p in 0001-fyp-only-scratch 0002-nr-diagnostic-traces 0003-nr-sleep-dl-scheduling-gate; do
-  git apply --check scratch/fyp-gym-bridge/patches/$p.patch && git apply scratch/fyp-gym-bridge/patches/$p.patch
-done
+git -C contrib/nr apply ../../scratch/fyp-gym-bridge/patches/0005-nr-v2.6-final-applied.patch
+git apply scratch/fyp-gym-bridge/patches/0001-fyp-only-scratch.patch scratch/fyp-gym-bridge/patches/0004-scratch-nonrecursive-glob.patch
 ./ns3 configure --disable-examples --disable-tests --build-profile=optimized -- -DFYP_ONLY_SCRATCH=ON
-./ns3 build fyp-nr-train test-methodology-environment
+./ns3 build fyp-nr-train
 ```
 
-Python 3 with NumPy, pandas, PyTorch and Matplotlib, in `.venv/` inside this folder.
+Python 3.12 in `.venv/` inside this folder with PyTorch 2.14, NumPy 2.5, pandas 3.0 and Matplotlib 3.11.
+
+Quick checks, run from this folder:
+
+```bash
+PYTHONPATH=. .venv/bin/python tests/check_reward.py
+PYTHONPATH=. .venv/bin/python tests/check_decay.py
+PYTHONPATH=. .venv/bin/python tests/check_imports.py
+```
 
 ## Run
 
 ```bash
-# 1. Real-traffic trace (Milan files in "MILAN dataset/", not in Git)
-.venv/bin/python prepare-milan.py --days 2013-11-04 2013-11-05 2013-11-06 2013-11-07 2013-11-08 2013-11-09 2013-11-10 \
-    --output traces/milan-week.csv
-# 2. Grid search for all agents (validation loads only, never the test loads or the trace)
-.venv/bin/python grid-search.py --preset v9 --output results/grid-v9-fair_<time>
-# 3. Rank it with one shared drop weight for every agent, in its own folder (hard links, no copies)
-mkdir results/grid-v9-wl3_<time>
-for a in ddqn ppo qlearning baseline; do cp -al results/grid-v9-fair_<time>/$a results/grid-v9-wl3_<time>/; done
-.venv/bin/python grid-search.py --preset v9 --rank-only --only w_loss=3 --output results/grid-v9-wl3_<time>
-# 4. Final experiment with the grid's choices
-.venv/bin/python run-final-experiment.py --grid-dir results/grid-v9-wl3_<time> --trace traces/milan-week.csv \
-    --seeds 13 10013 20013 30013 40013 --episodes 600 --fedavg-interval 1000 \
-    --methods fed-ddqn fed-ppo fed-qlearning ind-ddqn --label wl3
+# Whole final experiment (5 methods x 5 seeds, tests, Always ACTIVE replay); finished runs are skipped
+.venv/bin/python pipeline-v22b.py --ts <YYYYmmdd-HHMM>
 ```
 
-The exact commands of each experiment are in `results/pipeline-v*/chain.sh`, and git tags `v5`…`v9` mark the code
-each experiment ran with.
+The pipeline trains Federated and Independent DDQN with the settings above. Federated PPO and Federated Tabular
+Q-learning were then trained again with their final tuned settings (report Section 3.5, Hyperparameters), into
+`training-ppo-fix/` and `training-q-fix/` of the same results folder:
 
-Results go to `results/` (not in Git, about 45 GB of raw logs per final run; `results/compress-raw-logs.py` packs
-them about 12× smaller once a run is checked): `final-v<N>-<label>_<YYYYMMDD-HHMM>/` with
-`README.txt`, `csv/`, `graphs/`, `verification/`, `training/`, `evaluation/` and `checkpoints/`.
-`results/INDEX.txt` lists every folder and whether it is valid. Runs before the MAC sleep gate (patch 0003) are invalid.
+```bash
+F=results/final-v22b_<time>
+COMMON="--network v22 --episodes 1000 --load-low 0.3 --load-high 2.0 --warmup-active-episodes 20
+        --explore-active-prob 0.5 --fedavg-interval 2000 --checkpoint-every 50 --no-transitions"
+for s in 13 10013 20013 30013 40013; do
+  .venv/bin/python train.py --algo ppo --seed $s $COMMON --epsilon-horizon 40000 \
+      --hyper learning_rate=0.001 gamma=0.99 batch_size=64 rollout_length=500 epochs=4 hidden=[64,64] \
+      lr_final_fraction=0.1 value_norm=True gae_lambda=0.95 target_kl=0 entropy_coef=0.01 \
+      --output $F/training-ppo-fix/fed-ppo-seed$s
+  .venv/bin/python train.py --algo qlearning --seed $s $COMMON --epsilon-horizon 10000 \
+      --hyper learning_rate=0.02 gamma=0.99 alpha_power=0.7 q_init=40.0 n_step=8 lr_final_fraction=0.1 \
+      --output $F/training-q-fix/fed-qlearning-seed$s
+  .venv/bin/python evaluate.py --network v22 --models $F/training-ppo-fix/fed-ppo-seed$s --sample-actions \
+      --load 0.3 --episodes 150 --seed 91000 --output $F/tests-ppo-fix/load0.3/fed-ppo-seed$s
+  .venv/bin/python evaluate.py --network v22 --models $F/training-q-fix/fed-qlearning-seed$s \
+      --load 0.3 --episodes 150 --seed 91000 --output $F/tests-q-fix/load0.3/fed-qlearning-seed$s
+done
+```
 
-## Main result (final-v9-wl3, 5 seeds, Milan 4–10 Nov 2013)
+The full settings of every final run, including all defaults, are in `final-results/configs/`.
 
-Fair comparison: every agent is trained and tested with the same reward (CP2 weights, w_L = 3) and tuned with the
-same grid (8 settings of its own hyperparameters, 3 seeds each). Only the agent differs.
+Chapter 4 graphs and number tables, from the raw results folder:
 
-| Method | SBS energy saving, loads 0.1–1.0 | Mean drop | Worst seed and load | Milan week SBS saving | Milan week drop |
+```bash
+.venv/bin/python plot-ch4-training.py --final-dir results/final-v22b_<time> --out results/ch4-training-graphs_<date>
+.venv/bin/python plot-ch4-tests.py --out results/ch4-testing-graphs_<date>
+.venv/bin/python export-final-results.py --out final-results
+```
+
+## Final results (`final-results/`)
+
+The raw results folder is about 60 GB (step logs and simulator logs), so it is not in Git. `final-results/` keeps
+what the report needs:
+
+| Folder | Content |
+| --- | --- |
+| `data/training_episodes.csv` | One row per training episode of every final run and of Always ACTIVE on the same episodes |
+| `data/test_episodes_load0.3.csv` | One row per test episode (150 test seeds) of every final model and of Always ACTIVE |
+| `models/<method>-seed<s>/agent-<i>.pt` | The final model of each SBS agent (the tested model) |
+| `configs/` | `experiment.json` and the settings of every final training run |
+| `graphs/training`, `graphs/testing` | Chapter 4 figures, `tables.txt` (Table 4.1) and `test_stats.txt` (Tables 4.2-4.4) |
+| `calibration/` | Summaries and scripts of the calibrations behind Appendix A and Table 4.9 |
+
+Values over the last 100 training episodes and over the test seeds are the mean of the per-episode values, averaged
+over the five seeds or models.
+
+| Method (test, load 0.3) | SBS energy saving | EE (Mbit/J) | Packet drop | User SINR | Reward |
 | --- | --- | --- | --- | --- | --- |
-| Federated DDQN (DF-DRL-ASM) | 48 ± 2% | 2.7% | 5.1% | 62% | 2.8% |
-| Federated PPO | 28 ± 13% | 0.4% | 1.8% | 38% | 0.7% |
-| Federated Q-learning | 7 ± 5% | 1.7% | 9.3% | 5% | 0.2% |
-| Independent DDQN | 57 ± 6% | 7.8% | 33.6% | 68% | 3.5% |
+| Federated PPO | 87.3% | 1.556 | 3.8% | 19.7 dB | 346.5 |
+| Federated DDQN | 79.3% | 1.030 | 4.3% | 20.4 dB | 322.7 |
+| Federated Tabular Q-learning | 52.8% | 0.679 | 3.8% | 20.6 dB | 273.7 |
+| Always ACTIVE | 0% | 0.211 | 0.95% | 22.2 dB | 224.5 |
 
-CP2 QoS limit: drop ≤ 5%. Saving is relative to always-Active; ± is the standard deviation over seeds.
-DDQN saves the most and PPO keeps drop lowest. With the same settings, federation keeps every DDQN training run at
-or below 5.1% drop, while two of five independent runs reach 22–34% at loads 0.3–0.5. Repeating everything with
-w_L = 6 for every agent (final-v9-wl6) gives the same ranking.
+In training, Federated DDQN reached a higher and more consistent reward than Independent DDQN (370, seeds 357-382,
+against 326, seeds 258-392).
 
-## Data and limitations
+## Limitations
 
-- Milan data: Telecom Italia Big Data Challenge, "Telecommunications – SMS, Call, Internet – MI", Harvard
-  Dataverse (doi:10.7910/DVN/EGZHFV), ODbL. Only the derived load traces in `traces/` are included.
-- Two UEs per SBS, fixed association and modelled (not measured) power; the MBS power values are placeholders.
-- The CP2 proposal document is not included because it contains personal data.
+- Simulation only: one fixed layout of 5 SBSs and 50 indoor users, synthetic Poisson traffic, modelled power.
+- Older experiments (earlier network versions, the Milan trace tests and the grid searches) are kept in the git
+  history of the other branches. They are not part of the final report.
