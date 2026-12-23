@@ -1,0 +1,26 @@
+Chapter 4 training numbers (final runs, mean of 5 seeds; lowest..highest seed in brackets).
+Last 100 training episodes (900-999) unless stated. Training loads U(0.3, 2.0).
+EE and drop: mean of the per-episode values (the same averaging as the graph lines and the tests).
+
+method                             reward       gain over AA power % AA EE Mbit/J SINR dB drop % ACTIVE%  SM1%  SM2%  SM3% conv ep
+Federated DDQN          369.9 (357..382)  -52.1 ( -80.. -35)     63.7     0.822    20.4    9.4    56.1   2.4  24.9  16.6     536
+Independent DDQN        325.9 (258..392)  -95.5 (-160.. -26)     55.3     0.862    20.3   13.5    45.9   3.1  10.2  40.7     362
+Federated PPO           396.3 (381..443)  -25.1 ( -37..   8)     57.9     1.088    19.3    8.0    48.8   0.8   5.8  44.5     352
+Federated Q-learning    352.6 (335..367)  -69.4 ( -84.. -52)     72.8     0.737    20.3    8.3    66.1   4.0  11.1  18.8     256
+Always ACTIVE           422.0 (418..437)    0.0 (   0..   0)    100.0     0.602    20.1    3.2   100.0   0.0   0.0   0.0       -
+
+Stability over the last 100 episodes: spread between seeds (highest - lowest seed mean gain) and the
+episode-to-episode variation of the seed-mean gain (std of the 25-episode moving average).
+method                 seed spread wobble (std) slope /100 ep
+Federated DDQN                44.1          6.9         +14.9
+Independent DDQN             134.7         11.9         +20.4
+Federated PPO                 45.3          5.2         -20.1
+Federated Q-learning          31.9          7.5         +13.3
+
+Training at light load (episodes 500-999 with load <= 0.5, the closest to the load-0.3 test), mean of 5 seeds:
+method                 episodes  reward power % AA EE Mbit/J drop %
+Federated DDQN              281   254.0       45.4     0.566    6.5
+Independent DDQN            281   244.0       40.5     0.594    7.9
+Federated PPO               281   307.2       15.9     1.514    7.5
+Federated Q-learning        281   217.4       50.7     0.494    7.1
+Always ACTIVE               281   251.8      100.0     0.268    1.0

@@ -1,0 +1,16 @@
+reproducibility (1200 B, rebuilt simulator, new code) vs 24 Nov calibration: 1920 vs 1920 rows, IDENTICAL packet columns
+
+run                      drop %   network served SINR (dB)
+aa-l0.5-s90000             1.52     21.2
+aa-l1.0-s90000             2.42     20.6
+aa-l1.0-s91000             2.64     21.4
+aa-l1.0-s92000             3.23     19.4
+aa-l1.0-s93000             2.49     21.2
+aa-l1.0-s95000             3.62     18.9
+asleep-l0.3-s90000         2.92     18.8
+asleep-l0.5-s90000        34.78     18.8
+normal-r70-l1.0-s94000     2.08     20.9
+
+arrivals per SBS per step at load 1.0: mean 0.88, p99 4.0 -> per user 1.06 Mbit/s
+sat-r5      runs 5  throughput per SBS  18.4 Mbit/s  (15.6 18.9 19.4 19.3 18.8)
+normal-r70  runs 1  throughput per SBS   9.3 Mbit/s  ( 9.4  9.2  9.0 10.1  8.6)
