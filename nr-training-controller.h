@@ -88,13 +88,16 @@ class NrTrainingController {
  static AsmEnvironment::Config Config(uint32_t n,uint32_t u) {
   AsmEnvironment::Config c; c.numSbs=n; c.uesPerSbs=u; c.arrivalsPerSbsAtLoad1=0; c.sbsCapacityPerStep=0; c.mbsCapacityPerStep=0;
   const auto& r=References(); c.trafficReference=r.traffic; c.throughputReferenceMbps=r.throughputMbps; c.sinrMinDb=r.sinrMinDb; c.sinrMaxDb=r.sinrMaxDb; c.qMax=r.qMax;
+  c.packetSizeBytes=r.packetBytes;
   return c;
  }
 public:
  // Normalisation references of the CP2 state and reward (CP2 gives no values; calibrated from measurements of each
  // network layout). Defaults = the v9 layout (7 SBS x 2 UEs). Set before constructing the controller.
  // qMax = CP2 Q_i^max (packets owned by an SBS, including those inside its NR stack).
- struct Refs { double traffic=15.0,throughputMbps=75.0,sinrMinDb=40.0,sinrMaxDb=80.0; uint32_t qMax=100; };
+ // packetBytes = CP2 B_pkt, the size of every application packet (v22b, 25 Nov 2026: 1500 as in [29] Razzac 2023;
+ // default 1200 = up to v22, so earlier runs reproduce exactly).
+ struct Refs { double traffic=15.0,throughputMbps=75.0,sinrMinDb=40.0,sinrMaxDb=80.0; uint32_t qMax=100,packetBytes=1200; };
  static Refs& References() { static Refs r; return r; }
 private:
  uint32_t Backlog(uint32_t i) const { uint32_t k=0; for(const auto& [key,r]:pending)if(r.owner==i)++k; return k; }
