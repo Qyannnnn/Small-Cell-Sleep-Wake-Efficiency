@@ -27,3 +27,6 @@ results/
 .env.*
 *.pem
 *.key
+
+# Results of the final experiments (kept locally, not submitted)
+final-results/

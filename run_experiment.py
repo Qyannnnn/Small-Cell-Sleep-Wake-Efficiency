@@ -3,7 +3,7 @@
 Methods (report Chapter 3): Federated DDQN, Independent DDQN, Federated PPO and Federated Tabular Q-learning,
 each trained with 5 seeds, plus the Always ACTIVE baseline. Every method uses the same network, reward weights,
 training length, training loads, FedAvg interval and seeds (fair comparison). The settings below are the final
-settings of the report (they are also stored, with every default, in final-results/configs/).
+settings of the report (Table 3.6).
 
 Phases (finished runs are skipped and stopped trainings resume, so the script can simply be started again):
   1 training  4 methods x 5 seeds, 1,000 episodes each

@@ -64,7 +64,7 @@ class NetworkConfig:
 
 
 # The final network: 1 MBS, 5 SBSs, 10 indoor users per SBS, 1500-byte packets [29].
-# Calibrated values (Appendix A, final-results/calibration/):
+# Calibrated values (report Appendix A):
 #   ue_traffic_ref 75 : each user requests about 1 Mbit/s at load 1.0 (R_min = 1 Mbit/s [2])
 #   traffic_ref 4     : 99% of steps have at most 4 new packets per SBS at load 1.0
 #   r_ref_mbps 18.4   : saturated SBS throughput (mean of 5 seeds)

@@ -6,9 +6,6 @@ Examples:
       --output results/final/tests/fed-ddqn-seed13
   # the same episodes with every SBS always ACTIVE
   .venv/bin/python test.py --baseline --load 0.3 --episodes 150 --seed 91000 --output results/final/tests/always-active
-  # the final models in final-results/
-  .venv/bin/python test.py --models final-results/models/fed-ppo-seed13 --sample-actions --load 0.3 --episodes 150 \
-      --seed 91000 --output results/check/fed-ppo-seed13
 """
 import argparse
 from pathlib import Path

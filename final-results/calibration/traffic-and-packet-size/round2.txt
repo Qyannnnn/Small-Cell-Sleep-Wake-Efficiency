@@ -1,3 +1,0 @@
-reference 75:  aa-l1.0-s90000 1.87%  aa-l1.0-s91000 2.65%  aa-l1.0-s92000 3.18%  aa-l1.0-s93000 2.05%  aa-l1.0-s95000 1.78%  asleep-l0.3-s90000 2.91%
-reference 80:  aa-l1.0-s90000 2.08%  aa-l1.0-s91000 1.95%  aa-l1.0-s92000 3.66%  aa-l1.0-s93000 1.98%  aa-l1.0-s95000 2.19%  asleep-l0.3-s90000 2.67%
-reference 75 at load 1.0: arrivals per SBS per step mean 0.823, p99 4; offered 0.99 Mbit/s per user

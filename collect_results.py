@@ -1,4 +1,4 @@
-"""Collect the results of run_experiment.py into final-results/ (small enough to share; the raw folder is ~60 GB).
+"""Collect the results of run_experiment.py into final-results/ (one row per episode; the raw folder is ~60 GB).
 
 Writes:
   data/training_episodes.csv      one row per training episode of every run (4 methods x 5 seeds) and of Always

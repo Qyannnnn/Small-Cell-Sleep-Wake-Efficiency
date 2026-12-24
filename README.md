@@ -7,7 +7,7 @@ reinforcement-learning agent that chooses, every 1 ms, between the Active mode a
 federated against independent DDQN, then three federated algorithms (DDQN, PPO, Tabular Q-learning), against an
 Always ACTIVE baseline.
 
-This repository holds only the code, settings and results of the final experiments in the report.
+This repository holds the source code of the final experiments in the report.
 
 ## Folders
 
@@ -15,7 +15,7 @@ This repository holds only the code, settings and results of the final experimen
 train.py              TRAINING   train the 5 agents of one run (one algorithm, one seed)
 test.py               TESTING    test trained agents, or Always ACTIVE, on the test seeds
 run_experiment.py     the whole final experiment: training -> testing -> Always ACTIVE on the training episodes
-collect_results.py    raw results folder -> final-results/ (one row per episode, models, configs)
+collect_results.py    raw results folder -> one row per episode (CSV), final models and configs
 
 environment/          the ENVIRONMENT: the 5G network simulation in ns-3 / 5G-LENA (C++)
   main.cc               network setup: base stations, users, 5G-LENA radio, core network, one episode
@@ -34,8 +34,7 @@ dfdrl/                the AGENTS and the learning framework (Python)
 plots/                the Chapter 4 graphs: training_graphs.py, testing_graphs.py
 layouts/              user positions (ue_positions.csv) and the script that makes them
 patches/              the changes to ns-3 and 5G-LENA (build only this project; sleep gate in the scheduler)
-tests/                checks of the formulas, reward, DDQN, decay schedule and experiment settings
-final-results/        the results of the report: per-episode data, final models, configs, graphs, tuning, calibration
+tests/                checks of the formulas, reward, DDQN and decay schedule
 ```
 
 ## How it works
@@ -101,8 +100,8 @@ PYTHONPATH=. .venv/bin/python tests/check_decay.py
 PYTHONPATH=. .venv/bin/python tests/check_imports.py
 PYTHONPATH=. .venv/bin/python tests/test_ddqn.py
 g++ -std=c++17 -I. tests/test_formulas.cc -o /tmp/test-formulas && /tmp/test-formulas
-# the experiment script uses exactly the final settings (a short smoke run, then compare with final-results/configs)
-.venv/bin/python run_experiment.py --out results/smoke --smoke && PYTHONPATH=. .venv/bin/python tests/check_smoke_run.py results/smoke
+# a short run of the whole chain (5 episodes, 1 seed, 2 test seeds)
+.venv/bin/python run_experiment.py --out results/smoke --smoke
 ```
 
 ## Run
@@ -117,43 +116,8 @@ g++ -std=c++17 -I. tests/test_formulas.cc -o /tmp/test-formulas && /tmp/test-for
 .venv/bin/python plots/testing_graphs.py
 ```
 
-Test one of the final models in `final-results/models/` (PPO acts by sampling its policy):
-
-```bash
-.venv/bin/python test.py --models final-results/models/fed-ppo-seed13 --sample-actions --load 0.3 --episodes 150 \
-    --seed 91000 --output results/check/fed-ppo-seed13
-```
-
-Hyperparameter tuning (report Section 3.5.5) was run before the final experiment with an earlier version of the code;
-its result tables are in `final-results/tuning/`.
-
-## Final results (`final-results/`)
-
-The raw results folder is about 60 GB (step logs and simulator logs), so it is not in Git. `final-results/` keeps
-what the report needs:
-
-| Folder | Content |
-| --- | --- |
-| `data/training_episodes.csv` | One row per training episode of every final run and of Always ACTIVE on the same episodes |
-| `data/test_episodes_load0.3.csv` | One row per test episode (150 test seeds) of every final model and of Always ACTIVE |
-| `models/<method>-seed<s>/agent-<i>.pt` | The final model of each SBS agent (the tested model) |
-| `configs/` | `experiment.json` and the settings of every final training run |
-| `graphs/training`, `graphs/testing` | Chapter 4 figures, `tables.txt` (Table 4.1) and `test_stats.txt` (Tables 4.2-4.4) |
-| `tuning/` | Result tables of the hyperparameter tuning (Section 3.5.5, Table 3.6) |
-| `calibration/` | Scripts and summaries of the calibrations behind Appendix A and Table 4.9 |
-
-Values over the last 100 training episodes and over the test seeds are the mean of the per-episode values, averaged
-over the five seeds or models.
-
-| Method (test, load 0.3) | SBS energy saving | EE (Mbit/J) | Packet drop | User SINR | Reward |
-| --- | --- | --- | --- | --- | --- |
-| Federated PPO | 87.3% | 1.556 | 3.8% | 19.7 dB | 346.5 |
-| Federated DDQN | 79.3% | 1.030 | 4.3% | 20.4 dB | 322.7 |
-| Federated Tabular Q-learning | 52.8% | 0.679 | 3.8% | 20.6 dB | 273.7 |
-| Always ACTIVE | 0% | 0.211 | 0.95% | 22.2 dB | 224.5 |
-
-In training, Federated DDQN reached a higher and more consistent reward than Independent DDQN (370, seeds 357-382,
-against 326, seeds 259-392).
+Hyperparameter tuning (report Section 3.5.5) was run before the final experiment, with an earlier version of the
+code; the final settings are in `run_experiment.py` (section 1).
 
 ## Limitations
 
