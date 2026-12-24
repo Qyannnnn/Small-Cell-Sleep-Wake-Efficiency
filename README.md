@@ -15,7 +15,6 @@ This repository holds only the code, settings and results of the final experimen
 train.py              TRAINING   train the 5 agents of one run (one algorithm, one seed)
 test.py               TESTING    test trained agents, or Always ACTIVE, on the test seeds
 run_experiment.py     the whole final experiment: training -> testing -> Always ACTIVE on the training episodes
-grid_search.py        hyperparameter grid search (8 settings per algorithm, validation, selection rule)
 collect_results.py    raw results folder -> final-results/ (one row per episode, models, configs)
 
 environment/          the ENVIRONMENT: the 5G network simulation in ns-3 / 5G-LENA (C++)
@@ -36,7 +35,7 @@ plots/                the Chapter 4 graphs: training_graphs.py, testing_graphs.p
 layouts/              user positions (ue_positions.csv) and the script that makes them
 patches/              the changes to ns-3 and 5G-LENA (build only this project; sleep gate in the scheduler)
 tests/                checks of the formulas, reward, DDQN, decay schedule and experiment settings
-final-results/        the results of the report: per-episode data, final models, configs, graphs, calibration
+final-results/        the results of the report: per-episode data, final models, configs, graphs, tuning, calibration
 ```
 
 ## How it works
@@ -125,7 +124,8 @@ Test one of the final models in `final-results/models/` (PPO acts by sampling it
     --seed 91000 --output results/check/fed-ppo-seed13
 ```
 
-Hyperparameter grid search: `.venv/bin/python grid_search.py` (results in `results/grid_<time>/selection.txt`).
+Hyperparameter tuning (report Section 3.5.5) was run before the final experiment with an earlier version of the code;
+its result tables are in `final-results/tuning/`.
 
 ## Final results (`final-results/`)
 
@@ -139,6 +139,7 @@ what the report needs:
 | `models/<method>-seed<s>/agent-<i>.pt` | The final model of each SBS agent (the tested model) |
 | `configs/` | `experiment.json` and the settings of every final training run |
 | `graphs/training`, `graphs/testing` | Chapter 4 figures, `tables.txt` (Table 4.1) and `test_stats.txt` (Tables 4.2-4.4) |
+| `tuning/` | Result tables of the hyperparameter tuning (Section 3.5.5, Table 3.6) |
 | `calibration/` | Scripts and summaries of the calibrations behind Appendix A and Table 4.9 |
 
 Values over the last 100 training episodes and over the test seeds are the mean of the per-episode values, averaged
